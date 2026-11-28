@@ -21,14 +21,21 @@
       "environmentVariables": [
         {
           "name": "REALTIME_AVATAR_API_KEY",
-          "description": "Realtime Avatar API key (tic_test_ or tic_live_). A free sandbox key: https://realtimeavatar.ai/signup",
+          "description": "Realtime Avatar API key from workspace Settings (sign up: https://realtimeavatar.ai/signup). Every key spends real workspace credits; there is no test mode.",
           "isRequired": true,
           "isSecret": true,
           "format": "string"
         },
         {
           "name": "REALTIME_AVATAR_ALLOW_WRITES",
-          "description": "Set to 1 to enable write tools (avatar creation, clip library, start_call). start_call bills per second and refuses tic_live_ keys.",
+          "description": "Set to 1 to enable write tools: avatar creation, set_loop, clip library, uploads and start_call (which also needs REALTIME_AVATAR_ALLOW_CALLS=1). Avatar creation and set_loop bill a video generation.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "REALTIME_AVATAR_ALLOW_CALLS",
+          "description": "Set to 1, together with REALTIME_AVATAR_ALLOW_WRITES=1, to let start_call start real calls, billed per second on any key. Without it start_call refuses.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"

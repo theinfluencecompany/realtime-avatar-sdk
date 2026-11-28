@@ -16,17 +16,20 @@ Run it with `npx`; it is never installed into an app.
     "realtime-avatar": {
       "command": "npx",
       "args": ["-y", "realtime-avatar-mcp"],
-      "env": { "REALTIME_AVATAR_API_KEY": "tic_test_…" }
+      "env": { "REALTIME_AVATAR_API_KEY": "YOUR_API_KEY" }
     }
   }
 }
 ```
 
 The read tools are on by default. Add `"REALTIME_AVATAR_ALLOW_WRITES": "1"` to `env` to turn on
-avatar creation, the clip library and test calls ([how writes are gated](#spending-money-is-opt-in-and-twice-gated)).
+avatar creation and the clip library, and `"REALTIME_AVATAR_ALLOW_CALLS": "1"` as well to let
+`start_call` start real calls ([how writes are gated](#spending-money-is-opt-in-calls-are-twice-gated)).
 Full page, including the write tools and what they cost:
 [realtimeavatar.ai/docs/mcp](https://realtimeavatar.ai/docs/mcp?utm_source=npm). You need an API
-key first: a [sandbox key](https://realtimeavatar.ai/signup?utm_source=npm) is free and needs no card.
+key first: [sign up](https://realtimeavatar.ai/signup?utm_source=npm) (the free Sandbox plan
+includes credits once, no card) and create one in workspace Settings. Every key spends real
+workspace credits; there is no test mode.
 
 Working on it in this repo? `npm run build`, then point `command` at `node` with
 `args: ["/abs/path/to/realtime-avatar-sdk/libs/mcp/dist/bin.js"]`.
@@ -45,24 +48,30 @@ With `REALTIME_AVATAR_ALLOW_WRITES=1`:
 
 | Tool | | Bills? |
 | --- | --- | --- |
-| `set_loop` | Re-direct her resting loop from a new description | no |
-| `set_clip_library` | Declare an avatar's full clip set as JSON — the platform renders it | no |
+| `set_loop` | Re-direct her resting loop from a new description | **yes, one video generation** |
+| `set_clip_library` | Declare an avatar's full clip set as JSON; the platform renders it | no (clip renders are priced at zero today) |
 | `upload_asset` | Upload a file **from this machine's disk**, get a public URL | no |
 | `create_remote_asset` | Register a file already on the internet — no local copy | no |
-| `create_avatar_from_image` | Build an avatar from ONE still — the loop is generated | no |
+| `create_avatar_from_image` | Build an avatar from ONE still; the loop is generated | **yes**: the loop render, plus an avatar fee past your plan's included avatars |
 | `create_avatar_from_video` | **Deprecated.** Closed to new callers (422). Use the image tool | no |
-| `start_call` | Mint a live session to verify an integration | **yes, per second** |
+| `start_call` | Mint a live session to verify an integration (also needs `REALTIME_AVATAR_ALLOW_CALLS=1`) | **yes, per second** |
 
-## Spending money is opt-in, and twice gated
+## Spending money is opt-in; calls are twice gated
 
 The five tools above are **read-only**, and each carries `readOnlyHint` so a host can gate on
-the annotation rather than on a name it has to recognise. Pointed at a production key, this
-server is no more dangerous than a dashboard you left open.
+the annotation rather than on a name it has to recognise. With writes off, this server is no
+more dangerous than a dashboard you left open, whatever the key.
 
-`REALTIME_AVATAR_ALLOW_WRITES=1` enables the write tools. Only `start_call` costs credits,
-and it **refuses a `tic_live_` key outright** — an operator who armed writes against a test
-key and later swapped in a production one should not discover it by being billed. Two
-independent gates, because one is a single mistake away from being none.
+`REALTIME_AVATAR_ALLOW_WRITES=1` enables the write tools, and some of them spend credits (see
+the table). `start_call` bills by the second, so it **also needs `REALTIME_AVATAR_ALLOW_CALLS=1`**
+and refuses without it, before any request is sent. The key's format cannot be that gate: no key
+format marks a key as test-only, and every key spends the same workspace balance. Two independent
+gates, because one is a single mistake away from being none.
+
+For a gate the platform enforces, give this server its own key with the `realtime:write` scope
+unticked: it then cannot start a call, whatever the env says, and every other tool still works.
+A low per-key spend limit caps what its calls can spend (a workspace billed as unlimited ignores
+that limit).
 
 Two things to understand before arming writes:
 

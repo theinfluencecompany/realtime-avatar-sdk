@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **`realtime-avatar-mcp`: `start_call` now refuses unless `REALTIME_AVATAR_ALLOW_CALLS=1` (or
+  `allowCalls: true` for `createServer`), on every key.** It used to refuse only `tic_live_`
+  keys, and new keys never carry that prefix. A breaking change in a minor (pre-1.0): if you use
+  `start_call` today, add `REALTIME_AVATAR_ALLOW_CALLS=1` to the server's env, or pass
+  `allowCalls: true` next to `allowWrites: true`.
+
 ## 0.40.0
 
 A breaking minor release (the SDK is pre-1.0): the live speech session is removed.
