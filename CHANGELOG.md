@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **npm 10 refused to install `realtime-avatar` (ERESOLVE) once `@livekit/react-native` 3.1
+  shipped.** The optional `@livekit/react-native` peer is now `~3.0.0`, the only 3.x line whose
+  `react-native-webrtc` peer matches ours.
+
 ## 0.40.0
 
 A breaking minor release (the SDK is pre-1.0): the live speech session is removed.

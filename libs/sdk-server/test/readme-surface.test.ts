@@ -123,6 +123,68 @@ for (const [label, path] of READMES) {
 }
 
 /**
+ * The LiveKit packages are OPTIONAL peers, so npm installs none of them, and the quickstart's first
+ * command installed the SDK alone while its next block imported realtime-avatar/react, which loads
+ * both LiveKit packages at module scope. Each platform's install line must carry every optional
+ * peer its entry imports (read off the built entry, not a list someone keeps), pinned to the
+ * tuple this repo builds and tests with (devDependencies).
+ */
+const manifestJson: {
+  devDependencies: Record<string, string>;
+  peerDependencies: Record<string, string>;
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+} = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const optionalPeers = new Set(Object.entries(manifestJson.peerDependenciesMeta ?? {})
+  .filter(([, meta]) => meta.optional)
+  .map(([name]) => name));
+
+// `import x from "p"`, `import "p"` and `export { x } from "p"`: a peer that is only re-exported
+// is still loaded at module scope.
+const MODULE_SPECIFIER = /^(?:import|export)\s(?:[^'"]*?\bfrom\s*)?['"]([^'"]+)['"]/gm;
+
+/** Package names an entry loads, following its relative imports into shared chunks. */
+function optionalPeersImportedBy(entry: string, appOwned: readonly string[]): string[] {
+  const packages = new Set<string>();
+  const visited = new Set<string>();
+  const visit = (file: URL): void => {
+    if (visited.has(file.href)) return;
+    visited.add(file.href);
+    for (const [, spec = ""] of readFileSync(file, "utf8").matchAll(MODULE_SPECIFIER)) {
+      if (spec.startsWith(".")) visit(new URL(spec, file));
+      else packages.add(spec.split("/").slice(0, spec.startsWith("@") ? 2 : 1).join("/"));
+    }
+  };
+  visit(new URL(`../dist/${entry}`, import.meta.url));
+  return [...packages].filter((name) => optionalPeers.has(name) && !appOwned.includes(name)).sort();
+}
+
+test("the root quickstart installs the optional peers each client entry imports", () => {
+  const md = readFileSync(READMES[0][1], "utf8");
+  const quickstart = md.split(/^## Quickstart$/m)[1]?.split(/^## /m)[0] ?? "";
+  const lines = quickstart.split("\n").filter((line) => /^npm install .*\brealtime-avatar@/.test(line));
+  for (const [entry, appOwned, pick] of [
+    ["react.js", ["react", "react-dom"], (line: string) => !line.includes("@livekit/react-native")],
+    ["react-native.js", ["react", "react-native"], (line: string) => line.includes("@livekit/react-native@")],
+  ] as const) {
+    const line = lines.find(pick);
+    assert.ok(line, `quickstart: no install line for ${entry}`);
+    for (const peer of optionalPeersImportedBy(entry, appOwned)) {
+      assert.match(line, new RegExp(` ${peer.replace("/", "\\/")}@`), `quickstart ${entry} line misses ${peer}`);
+    }
+  }
+});
+
+for (const [label, path] of READMES) {
+  test(`${label} pins peers to the tuple this repo tests with`, () => {
+    for (const [, name = "", version] of readFileSync(path, "utf8").matchAll(/(?<![\w/-])((?:@[\w-]+\/)?[\w-]+)@(\d+\.\d+\.\d+)/g)) {
+      if (!Object.hasOwn(manifestJson.peerDependencies, name)) continue;
+      assert.equal(version, manifestJson.devDependencies[name],
+        `${label}: ${name}@${version} is not the tested ${manifestJson.devDependencies[name]}`);
+    }
+  });
+}
+
+/**
  * The voice webhook's reply contract is the worker's, and every page that teaches it must say the
  * same thing. The first draft told receivers a failure "skips that one sentence" and that only a
  * 401/403 is fatal; the worker drops the rest of the reply and ends the call after repeated

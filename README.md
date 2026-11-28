@@ -36,8 +36,17 @@ agents, [`realtime-avatar-mcp`](./libs/mcp).
 ## Quickstart
 
 ```bash
-npm install --save-exact realtime-avatar@0.40.0
+# Web (React): the SDK and the LiveKit packages realtime-avatar/react imports
+npm install --save-exact realtime-avatar@0.40.0 livekit-client@2.22.3 @livekit/components-react@2.9.21
+
+# Expo / React Native instead: the native LiveKit group the SDK is tested with
+npm install --save-exact realtime-avatar@0.40.0 @livekit/react-native@3.0.0 @livekit/react-native-webrtc@144.2.0 livekit-client@2.22.3 @livekit/components-react@2.9.21
 ```
+
+The LiveKit packages are optional peers, so npm installs none of them for you. On React Native,
+rebuild the native app, call `registerGlobals()` once at startup, and keep `react-dom` at your
+`react` version (LiveKit's components require it): see
+[React Native compatibility](./libs/sdk-server/README.md#react-native-compatibility).
 
 Mount the route on your **server** (Next.js App Router shown). Your key never touches a browser.
 

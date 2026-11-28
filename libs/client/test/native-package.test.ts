@@ -109,7 +109,10 @@ test("native dependency contract pins one compatible context and transport group
       "livekit-client": "2.22.3", "@livekit/components-react": "2.9.21",
     })) assert.equal(pkg.devDependencies[name], version, `${workspace}: ${name}`);
     if (pkg.peerDependencies) {
-      assert.equal(pkg.peerDependencies["@livekit/react-native"], "^3.0.0");
+      // Tilde, not caret: @livekit/react-native 3.1+ peers react-native-webrtc ^150, which our
+      // ^144.2.0 excludes, and npm 10 then refuses every realtime-avatar install (ERESOLVE), web
+      // apps included.
+      assert.equal(pkg.peerDependencies["@livekit/react-native"], "~3.0.0");
       assert.equal(pkg.peerDependencies["@livekit/react-native-webrtc"], "^144.2.0");
       assert.equal(pkg.peerDependencies["livekit-client"], "^2.22.3");
     }
