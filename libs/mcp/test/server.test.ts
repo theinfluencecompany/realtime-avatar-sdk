@@ -65,16 +65,68 @@ test("allowWrites is what exposes the tools that cost money", async () => {
   assert.ok(tools.includes("create_avatar_from_image"));
 });
 
-test("start_call REFUSES a live key even when writes are allowed", async () => {
-  // Two independent gates. An operator who turns on writes for a test key and later swaps in
-  // a production one must not silently start billing a real customer account.
-  const { client, seen } = await connect({ apiKey: "tic_live_real", allowWrites: true });
-  const result = await client.callTool({
-    name: "start_call", arguments: { avatarId: "ava_video", maxSeconds: 60 },
+// Every key format the platform accepts (realtimeavatar.ai/docs/authentication). New keys are
+// `tic_<keyId>_<secret>`; the legacy `tic_live_` and `tic_test_` prefixes change neither
+// permissions nor billing. Joined from parts so ci.yml's leaked-credential scan does not read a
+// fixture as a real key.
+const fakeKey = (...prefix: string[]) => ["tic", ...prefix, "Ab3dE6gH9k", "s".repeat(43)].join("_");
+const KEYS = {
+  current: fakeKey(),
+  legacyTest: fakeKey("test"),
+  legacyLive: fakeKey("live"),
+};
+
+const GRANT = {
+  status: "ready", session_id: "s1", room_name: "r1", livekit_url: "wss://x",
+  participant_token: "tok", participant_identity: "id", max_session_seconds: 60,
+  idle_timeout_seconds: 120, reservation_expires_at: "2026-08-07T00:00:00Z",
+};
+
+for (const [kind, apiKey] of Object.entries(KEYS)) {
+  test(`start_call REFUSES without allowCalls, even with writes on (${kind} key)`, async () => {
+    // Two independent gates. No key string says "test", so the second gate is the operator's
+    // explicit decision, never a prefix: an agent with writes armed must not mint a billed call.
+    const { client, seen } = await connect({ apiKey, allowWrites: true }, GRANT);
+    const result = await client.callTool({
+      name: "start_call", arguments: { avatarId: "ava_video", maxSeconds: 60 },
+    });
+    assert.equal((result as { isError?: boolean }).isError, true);
+    assert.match(say(result), /REALTIME_AVATAR_ALLOW_CALLS=1/);
+    assert.equal(seen.urls.length, 0, "it must not have called the API at all");
   });
-  assert.equal((result as { isError?: boolean }).isError, true);
-  assert.match(say(result), /tic_live_/);
-  assert.equal(seen.urls.length, 0, "it must not have called the API at all");
+}
+
+test("allowCalls lets start_call mint a session, whatever the key's prefix", async () => {
+  for (const apiKey of Object.values(KEYS)) {
+    const { client, seen } = await connect({ apiKey, allowWrites: true, allowCalls: true }, GRANT);
+    const result = await client.callTool({
+      name: "start_call", arguments: { avatarId: "ava_video", maxSeconds: 60 },
+    });
+    assert.notEqual((result as { isError?: boolean }).isError, true, say(result));
+    assert.match(say(result), /Started s1/);
+    assert.deepEqual(seen.methods, ["POST"]);
+    assert.match(seen.urls[0] ?? "", /\/realtime\/livekit\/session$/);
+  }
+});
+
+test("allowCalls alone exposes nothing: start_call is still a write tool", async () => {
+  const { client } = await connect({ allowCalls: true });
+  assert.ok(!(await names(client)).includes("start_call"));
+});
+
+test("no shipped text offers a test or sandbox key, or a refusal by key prefix", () => {
+  // The platform has no test mode, so a prefix-based promise is one users rely on and never get.
+  for (const rel of ["../README.md", "../server.json", "../src/bin.ts"]) {
+    const shipped = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.doesNotMatch(shipped, /tic_live_|tic_test_|sandbox key|test key/i, rel);
+  }
+  // The hard gate is the platform's: a key without `realtime:write` cannot start a call.
+  assert.match(readFileSync(new URL("../README.md", import.meta.url), "utf8"), /`realtime:write`/);
+  const entry = JSON.parse(readFileSync(new URL("../server.json", import.meta.url), "utf8"));
+  const env = entry.packages[0].environmentVariables.map((v: { name: string }) => v.name);
+  assert.ok(env.includes("REALTIME_AVATAR_ALLOW_CALLS"), "the registry entry must list the call opt-in");
+  assert.match(readFileSync(new URL("../src/bin.ts", import.meta.url), "utf8"),
+    /allowCalls: process\.env\.REALTIME_AVATAR_ALLOW_CALLS === "1"/);
 });
 
 test("list_avatars counts the ones that can actually take a call", async () => {

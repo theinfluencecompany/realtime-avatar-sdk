@@ -29,9 +29,11 @@ export const MCP_VERSION = "0.40.0";
  * starting a call, creating an avatar, syncing clips, uploading a file — is behind an
  * explicit opt-in (`allowWrites`).
  *
- * Of those, only `start_call` spends credits, and it additionally refuses a live key. The
- * rest mutate account state without billing. `upload_asset` is the other one to understand
- * before arming: it reads a path off this machine's disk. Read `libs/mcp/README.md` first.
+ * Some of those spend credits: `create_avatar_from_image` and `set_loop` bill a video
+ * generation, and `start_call` bills by the second. `start_call` additionally needs its own
+ * opt-in (`allowCalls`), because no key is a test key; a key without the `realtime:write` scope
+ * cannot start a call at all. `upload_asset` is the other one to understand before arming: it
+ * reads a path off this machine's disk. Read `libs/mcp/README.md` first.
  */
 export interface CreateServerOptions {
   apiKey: string;
@@ -39,10 +41,19 @@ export interface CreateServerOptions {
   /**
    * Expose the tools that cost credits or change account state. Default `false`.
    *
-   * Off, this server can be pointed at a production key with no more risk than a dashboard
-   * you left open. On, an agent can start billable calls.
+   * Off, this server can be pointed at any key with no more risk than a dashboard you left
+   * open. On, an agent can change the account and spend credits on generations.
    */
   allowWrites?: boolean;
+  /**
+   * Let `start_call` mint real, per-second billed sessions. Default `false`. Only matters
+   * with `allowWrites`, which is what registers the tool.
+   *
+   * The key's prefix cannot be this gate: new keys are `tic_<keyId>_<secret>`, and the legacy
+   * `tic_live_` and `tic_test_` prefixes change neither permissions nor billing. A key without
+   * the `realtime:write` scope cannot start calls at all; that is the platform-side gate.
+   */
+  allowCalls?: boolean;
   /** Injected in tests. */
   fetch?: typeof fetch;
 }
@@ -82,7 +93,6 @@ export function createServer(options: CreateServerOptions): McpServer {
     fetch: options.fetch,
     userAgent: `realtime-avatar-mcp/${MCP_VERSION}`,
   });
-  const isLiveKey = options.apiKey.startsWith("tic_live_");
 
   const server = new McpServer(
     { name: "realtime-avatar-mcp", version: MCP_VERSION },
@@ -221,8 +231,10 @@ export function createServer(options: CreateServerOptions): McpServer {
       title: "Start a call (SPENDS CREDITS)",
       description:
         "Mint a live session to verify an integration end to end. This starts a real call " +
-        "and bills for it by the second. maxSeconds is the cap and you should keep it small. " +
-        "Returns the connection payload, which a browser client relays UNTOUCHED.",
+        "and bills for it by the second, on any key: there is no test mode. maxSeconds is the " +
+        "cap and you should keep it small. Refused unless the operator started this server " +
+        "with REALTIME_AVATAR_ALLOW_CALLS=1. Returns the connection payload, which a browser " +
+        "client relays UNTOUCHED.",
       inputSchema: {
         avatarId: z.string(),
         maxSeconds: z.number().int().min(1).max(300).default(60)
@@ -235,17 +247,16 @@ export function createServer(options: CreateServerOptions): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async ({ avatarId, maxSeconds, mode, endUserId }) => {
-      // A live key bills a real customer account. An agent poking at an integration should
-      // never be able to do that, whatever the operator turned on.
-      if (isLiveKey) {
-        return {
-          isError: true,
-          content: [{
-            type: "text" as const,
-            text: "Refusing: this is a tic_live_ key and this tool spends real credits. " +
-              "Point the server at a tic_test_ key to start calls.",
-          }],
-        };
+      // Every key bills a real workspace, and nothing in the key string says otherwise. So
+      // arming writes is not enough: billed calls need their own explicit operator opt-in,
+      // checked before any request leaves this process.
+      if (!options.allowCalls) {
+        return fail(
+          "Refusing: start_call starts a real call billed by the second, and every Realtime " +
+            "Avatar key spends real credits (there is no test mode). Only the user can allow it, " +
+            "by adding REALTIME_AVATAR_ALLOW_CALLS=1 to this server's env and restarting it. " +
+            "Ask them first; do not edit the MCP config yourself.",
+        );
       }
       const call = await rta.startCall({
         avatarId,
