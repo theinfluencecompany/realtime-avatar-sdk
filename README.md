@@ -36,7 +36,7 @@ agents, [`realtime-avatar-mcp`](./libs/mcp).
 ## Quickstart
 
 ```bash
-npm install --save-exact realtime-avatar@0.40.0
+npm install --save-exact realtime-avatar@0.41.0
 ```
 
 Mount the route on your **server** (Next.js App Router shown). Your key never touches a browser.
@@ -145,7 +145,7 @@ a JavaScript dependency and introduces no native module.
 
 ## Packages
 
-**One.** `npm install --save-exact realtime-avatar@0.40.0` and you have the server client, the route adapters, the
+**One.** `npm install --save-exact realtime-avatar@0.41.0` and you have the server client, the route adapters, the
 React bindings and the browser helpers. Everything is a subpath, treeshaken per entry, so a
 server-only app still ships 18.8 KB with no React and no LiveKit in it.
 

@@ -1093,8 +1093,8 @@ test("usage schema input, output and SDK page retain the exact canonical diagnos
 });
 
 test("speech diagnostics preserves every canonical latency leg without pooling or rounding", async () => {
-  const keys = availableSpeechSchema.shape.latency_ms.keyType.options.flatMap(key =>
-    key instanceof z.ZodEnum ? key.options : [key.value]);
+  // Every leg family is an enum since the platform added barge_in beside interrupt_stop (spec 0.41.0).
+  const keys = availableSpeechSchema.shape.latency_ms.keyType.options.flatMap(key => key.options);
   const diagnostics = {
     ...AVAILABLE_SPEECH,
     latency_ms: Object.fromEntries(keys.map((key, index) => [key, { ...LATENCY_STATS, p50: index + 0.25 }])),

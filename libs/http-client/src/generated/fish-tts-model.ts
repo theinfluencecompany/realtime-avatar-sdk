@@ -5,7 +5,7 @@ import type { components } from "./openapi.ts";
 
 type FishVoice = Extract<NonNullable<components["schemas"]["LiveKitSessionRequest"]["voice"]>, { provider: "fish" }>;
 
-const schema0 = z.enum(["s1","s2-pro","s2.1-pro","drama-3"]);
+const schema0 = z.enum(["s1","s2-pro","s2.1-pro","drama-3","s3-pro"]);
 
 const schema1 = z.enum(["speech-1.6","speech-1.5","s1-mini"]);
 

@@ -6,7 +6,8 @@
       "type": "string",
       "maxLength": 500,
       "format": "uri",
-      "pattern": "^\\s*[Hh][Tt][Tt][Pp][Ss]:\\/\\/"
+      "pattern": "^\\s*[Hh][Tt][Tt][Pp][Ss]:\\/\\/",
+      "description": "https:// base URL of your OpenAI-compatible endpoint; turns POST to {base_url}/chat/completions. The worker refuses a host that resolves to a non-public address and never follows redirects."
     },
     "token": {
       "type": "string",

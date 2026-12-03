@@ -7,9 +7,9 @@ type Wire = components["schemas"];
 
 const schema0 = z.string().min(8).max(80);
 
-const schema1 = z.enum(["eou","llm","tts","decision","hold","e2e"]);
+const schema1 = z.enum(["eou","llm","tts","decision","hold","release","e2e"]);
 
-const schema2 = z.literal("interrupt_stop");
+const schema2 = z.enum(["interrupt_stop","barge_in"]);
 
 const schema3 = z.union([schema1, schema2]);
 
