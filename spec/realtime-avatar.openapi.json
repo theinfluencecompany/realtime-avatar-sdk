@@ -125,7 +125,7 @@
                 "type": "object",
                 "properties": {
                   "backend": {
-                    "description": "Which model answers the turns. `external` is enabled per workspace for server-to-server callers and needs endpoint configuration that is not part of this document; a workspace without it is refused with 403.",
+                    "description": "Which model answers the turns. `external` is self-serve for server-to-server callers and needs endpoint configuration that is not part of this document.",
                     "type": "string",
                     "enum": [
                       "local",
@@ -399,7 +399,8 @@
                               "s1",
                               "s2-pro",
                               "s2.1-pro",
-                              "drama-3"
+                              "drama-3",
+                              "s3-pro"
                             ]
                           },
                           {
@@ -465,7 +466,8 @@
                                 "enum": [
                                   "s2-pro",
                                   "s2.1-pro",
-                                  "drama-3"
+                                  "drama-3",
+                                  "s3-pro"
                                 ]
                               },
                               "gain_db": {
@@ -741,6 +743,10 @@
             "type": "object",
             "properties": {
               "gestures_enabled": {
+                "type": "boolean"
+              },
+              "yield_to_caller": {
+                "description": "When true, words the user says over the character that call for an answer stop her at once, and she answers them; a listening sound such as \"mm\" lets her carry on. Absent or false: she finishes what she is saying, then answers them.",
                 "type": "boolean"
               }
             },
@@ -2233,6 +2239,75 @@
             "queue_ticket_id"
           ]
         }
+      },
+      "LiveKitPrejoinRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Your stable id for the end user. One user holds at most one pre-join: a new one closes the previous one."
+          },
+          "room_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Optional room label. RTA appends the session identity; use the returned grant's room name to connect. A new call never joins an existing session."
+          },
+          "participant_identity": {
+            "description": "The session request that claims this pre-join must send the same participant_identity, or omit both.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "additionalProperties": false
+      },
+      "LiveKitPrejoinGrant": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "prejoin_id": {
+            "type": "string",
+            "pattern": "^rts_[0-9a-f]{32}$"
+          },
+          "room_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "livekit_url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "participant_token": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Subscribe-only: it cannot publish media or data until a session claims the room."
+          },
+          "participant_identity": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        "required": [
+          "prejoin_id",
+          "room_name",
+          "livekit_url",
+          "participant_token",
+          "participant_identity",
+          "expires_at"
+        ],
+        "additionalProperties": false
       },
       "InputSource": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4795,12 +4870,16 @@
                                   "tts",
                                   "decision",
                                   "hold",
+                                  "release",
                                   "e2e"
                                 ]
                               },
                               {
                                 "type": "string",
-                                "const": "interrupt_stop"
+                                "enum": [
+                                  "interrupt_stop",
+                                  "barge_in"
+                                ]
                               }
                             ]
                           },
@@ -6064,7 +6143,8 @@
                           "s1",
                           "s2-pro",
                           "s2.1-pro",
-                          "drama-3"
+                          "drama-3",
+                          "s3-pro"
                         ]
                       },
                       {
@@ -6130,7 +6210,8 @@
                             "enum": [
                               "s2-pro",
                               "s2.1-pro",
-                              "drama-3"
+                              "drama-3",
+                              "s3-pro"
                             ]
                           },
                           "gain_db": {
@@ -8836,6 +8917,71 @@
         ]
       }
     },
+    "/v1/realtime/livekit/prejoin": {
+      "post": {
+        "operationId": "createLiveKitPrejoin",
+        "description": "Joins one of your end users to a room before their call exists, so the call skips LiveKit's join when they start it. Connect with the subscribe-only token, then start the call with prejoin: { id: prejoin_id, user } in the session request (video sessions only); its grant names the same room_name when it took the pre-join over, and the participant is granted its publish permissions there. Free: no agent, GPU or credits are used until a session claims it. One live pre-join per user: a new one closes the previous one, and an unclaimed pre-join's room is deleted after 60 seconds, which disconnects the client.\n\nRequires an API key with the `realtime:write` scope.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveKitPrejoinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pre-join grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveKitPrejoinGrant"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, revoked, or expired key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks the scope for this operation, or the tenant is not active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Route-dependent: 400 (a field this route cannot honour — see `portraitUrl` on `UpdateAvatarRequest`), 402 (insufficient credits or spend limit), 404 (no such avatar, voice, or key for this tenant — the message often reads \"does not belong to this tenant\", which is a missing id and not a permission failure), 408 (the request was cancelled), 409 (the resource is not in a state that accepts this write — a stale `expectedRevision`, a render already in flight, or a mint that asked for a clip library still building), 411 (`POST /v1/assets/remote` only — the origin serving `remoteUrl` sent no `content-length`, so the platform will not stream it), 422 (strict schema rejection, or a motion description the safety screen refused), 429 (rate limited), 502 (upstream render failed), 503 (a dependency this route needs is unavailable — retryable, and nothing was written), 504 (the upstream request budget expired), 500 (unhandled). Switch on `code` where present, else `status`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-scopes": [
+          "realtime:write"
+        ],
+        "summary": "Pre-join a room before the call",
+        "tags": [
+          "Realtime"
+        ]
+      }
+    },
     "/v1/scenes": {
       "post": {
         "operationId": "createScene",
@@ -9906,7 +10052,7 @@
             }
           },
           "403": {
-            "description": "The key lacks the scope for this operation, or the tenant is not active.",
+            "description": "The key lacks the scope for this operation, the tenant is not active, or the requested key is not narrower than the calling key — code \"insufficient_scope\". A key may only create a key whose scopes it holds itself, never api_keys:write or *, so a created key cannot create keys. The spend limit must be set and no higher than the calling key's when that key has one; limits apply per key, not as a shared budget. The expiry must be set and no later than the calling key's when that key expires. Omitting scopes requests the default three, which the calling key must hold.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11108,7 +11254,7 @@
   },
   "x-external-llm-contract": {
     "source": "/external-llm.schema.json",
-    "sha256": "905b255736610c2a63fedcb0416be1dc4d17efd7b42a4697afb72d48b61ea56a"
+    "sha256": "03900a627326dd1137410abea9df4c5129c4da0085c7087cc81b55c2118fb912"
   },
   "x-clip-contract": {
     "source": "/character-motion.ts",

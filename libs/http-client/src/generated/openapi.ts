@@ -68,6 +68,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/realtime/livekit/prejoin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pre-join a room before the call
+         * @description Joins one of your end users to a room before their call exists, so the call skips LiveKit's join when they start it. Connect with the subscribe-only token, then start the call with prejoin: { id: prejoin_id, user } in the session request (video sessions only); its grant names the same room_name when it took the pre-join over, and the participant is granted its publish permissions there. Free: no agent, GPU or credits are used until a session claims it. One live pre-join per user: a new one closes the previous one, and an unclaimed pre-join's room is deleted after 60 seconds, which disconnects the client.
+         *
+         *     Requires an API key with the `realtime:write` scope.
+         */
+        post: operations["createLiveKitPrejoin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/scenes": {
         parameters: {
             query?: never;
@@ -620,7 +642,7 @@ export interface components {
             initial_say?: string;
             llm?: {
                 /**
-                 * @description Which model answers the turns. `external` is enabled per workspace for server-to-server callers and needs endpoint configuration that is not part of this document; a workspace without it is refused with 403.
+                 * @description Which model answers the turns. `external` is self-serve for server-to-server callers and needs endpoint configuration that is not part of this document.
                  * @enum {string}
                  */
                 backend?: "local" | "gemini" | "openai" | "external";
@@ -678,14 +700,14 @@ export interface components {
                 /** @constant */
                 provider: "fish";
                 /** @default s2.1-pro */
-                model: ("s1" | "s2-pro" | "s2.1-pro" | "drama-3") | ("speech-1.6" | "speech-1.5" | "s1-mini");
+                model: ("s1" | "s2-pro" | "s2.1-pro" | "drama-3" | "s3-pro") | ("speech-1.6" | "speech-1.5" | "s1-mini");
                 voice_id: string;
                 speed?: number | null;
                 emotion?: string | null;
                 language?: string | null;
                 whisper?: {
                     /** @enum {string} */
-                    model: "s2-pro" | "s2.1-pro" | "drama-3";
+                    model: "s2-pro" | "s2.1-pro" | "drama-3" | "s3-pro";
                     gain_db?: number;
                 } | null;
                 delivery?: "whisper" | null;
@@ -743,6 +765,8 @@ export interface components {
             };
             behavior?: {
                 gestures_enabled?: boolean;
+                /** @description When true, words the user says over the character that call for an answer stop her at once, and she answers them; a listening sound such as "mm" lets her carry on. Absent or false: she finishes what she is saying, then answers them. */
+                yield_to_caller?: boolean;
             };
             expression_profile?: string;
             /** @description Mouth-motion amplitude for this session's lip-sync, from 0.5 to 2. Lower values make speech movements smaller, higher values larger. Omit it to use the platform default. Applies to video sessions; ignored for voice sessions and render_backend generative. */
@@ -1119,6 +1143,24 @@ export interface components {
             /** @enum {string} */
             reason?: "page_hide" | "disconnected" | "superseded" | "unmount" | "manual" | "idle_timeout";
             capacity_pool?: string;
+        };
+        LiveKitPrejoinRequest: {
+            /** @description Your stable id for the end user. One user holds at most one pre-join: a new one closes the previous one. */
+            user: string;
+            /** @description Optional room label. RTA appends the session identity; use the returned grant's room name to connect. A new call never joins an existing session. */
+            room_name?: string;
+            /** @description The session request that claims this pre-join must send the same participant_identity, or omit both. */
+            participant_identity?: string;
+        };
+        LiveKitPrejoinGrant: {
+            prejoin_id: string;
+            room_name: string;
+            livekit_url: string;
+            /** @description Subscribe-only: it cannot publish media or data until a session claims the room. */
+            participant_token: string;
+            participant_identity: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         /**
          * @description Input source. Missing legacy provenance is unknown, never implicitly text.
@@ -2095,14 +2137,14 @@ export interface components {
                 /** @constant */
                 provider: "fish";
                 /** @default s2.1-pro */
-                model: ("s1" | "s2-pro" | "s2.1-pro" | "drama-3") | ("speech-1.6" | "speech-1.5" | "s1-mini");
+                model: ("s1" | "s2-pro" | "s2.1-pro" | "drama-3" | "s3-pro") | ("speech-1.6" | "speech-1.5" | "s1-mini");
                 voice_id: string;
                 speed?: number | null;
                 emotion?: string | null;
                 language?: string | null;
                 whisper?: {
                     /** @enum {string} */
-                    model: "s2-pro" | "s2.1-pro" | "drama-3";
+                    model: "s2-pro" | "s2.1-pro" | "drama-3" | "s3-pro";
                     gain_db?: number;
                 } | null;
                 delivery?: "whisper" | null;
@@ -2632,6 +2674,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkResponse"];
+                };
+            };
+            /** @description Missing, malformed, revoked, or expired key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The key lacks the scope for this operation, or the tenant is not active. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error. Route-dependent: 400 (a field this route cannot honour — see `portraitUrl` on `UpdateAvatarRequest`), 402 (insufficient credits or spend limit), 404 (no such avatar, voice, or key for this tenant — the message often reads "does not belong to this tenant", which is a missing id and not a permission failure), 408 (the request was cancelled), 409 (the resource is not in a state that accepts this write — a stale `expectedRevision`, a render already in flight, or a mint that asked for a clip library still building), 411 (`POST /v1/assets/remote` only — the origin serving `remoteUrl` sent no `content-length`, so the platform will not stream it), 422 (strict schema rejection, or a motion description the safety screen refused), 429 (rate limited), 502 (upstream render failed), 503 (a dependency this route needs is unavailable — retryable, and nothing was written), 504 (the upstream request budget expired), 500 (unhandled). Switch on `code` where present, else `status`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createLiveKitPrejoin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveKitPrejoinRequest"];
+            };
+        };
+        responses: {
+            /** @description Pre-join grant */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveKitPrejoinGrant"];
                 };
             };
             /** @description Missing, malformed, revoked, or expired key. */
@@ -3457,7 +3550,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The key lacks the scope for this operation, or the tenant is not active. */
+            /** @description The key lacks the scope for this operation, the tenant is not active, or the requested key is not narrower than the calling key — code "insufficient_scope". A key may only create a key whose scopes it holds itself, never api_keys:write or *, so a created key cannot create keys. The spend limit must be set and no higher than the calling key's when that key has one; limits apply per key, not as a shared budget. The expiry must be set and no later than the calling key's when that key expires. Omitting scopes requests the default three, which the calling key must hold. */
             403: {
                 headers: {
                     [name: string]: unknown;

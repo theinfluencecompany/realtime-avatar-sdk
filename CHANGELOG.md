@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.41.0
+
+A minor release: Fish S3 Pro voices.
+
+### Added
+
+- **`s3-pro` is a Fish voice model.** `voice.model` accepts `s3-pro` on a session and on a render
+  (`fishTtsModelSchema` and the generated `FishTtsModel` follow the platform contract). Fish lists it at
+  s2.1-pro's rate. The default model is unchanged (`s2.1-pro`).
+- The spec is re-vendored from the deployed platform: it also publishes `POST /v1/realtime/livekit/prejoin`
+  (`LiveKitPrejoinRequest`, `LiveKitPrejoinGrant`), and usage-session stage enums gain `release` and
+  `barge_in`.
+
 ## 0.40.0
 
 A breaking minor release (the SDK is pre-1.0): the live speech session is removed.
