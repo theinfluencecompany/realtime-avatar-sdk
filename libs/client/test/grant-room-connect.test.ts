@@ -269,3 +269,22 @@ test("web room rotating a passed room to a new grant before adoption drops the o
   assert.equal(order.filter((entry) => entry === "disconnect").length, 1, "the new grant's attempt was torn down");
   await act(async () => { renderer!.unmount(); });
 });
+
+test("web room keeps an adopted, connected room when the same session's grant gets a new token", async (t) => {
+  const f = controlledRoom(t);
+  const order: string[] = [];
+  f.connect.mock.mockImplementation(async (_url: string, token: string) => {
+    order.push(`connect:${token}`);
+    f.room.state = ConnectionState.Connected;
+  });
+  f.disconnect.mock.mockImplementation(async () => {
+    order.push("disconnect");
+    f.room.state = ConnectionState.Disconnected;
+  });
+  const mounted = await mount({ room: f.room, grant: { ...grant("same-session"), participant_token: "t1" } });
+  await act(async () => {});
+  await mounted.update({ room: f.room, grant: { ...grant("same-session"), participant_token: "t2" } });
+  await act(async () => {});
+  assert.equal(order.includes("disconnect"), false, `an adopted room was torn down for a token refresh: ${JSON.stringify(order)}`);
+  await mounted.unmount();
+});

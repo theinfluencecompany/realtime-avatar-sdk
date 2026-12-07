@@ -92,7 +92,9 @@ publish started at join queues ahead of the avatar video's subscription answer a
 declares a voice call, or 12 seconds pass, whichever is first, and never holds it again for that
 grant. Meanwhile `microphone.status` reads `pending`. A grant `useLiveKitAvatarGrant` minted with
 `mode: "voice"` is not held. Pass `microphoneAfterVideo={false}` for a voice grant minted any other way,
-or to publish at join. An explicit unmute during the hold publishes at once, and the release then
+or to publish at join. That includes a native app minting through `realtime-avatar/react` (a separate
+bundle that does not share the record) or copying the grant into a new object: either loses the voice
+default. An explicit unmute during the hold publishes at once, and the release then
 leaves the microphone as the app set it. Mute through the room's `audio` prop (as
 `useRealtimeSession`'s `microphoneMuted` does): a mute made while nothing is published is not visible
 to the release. Her video's stats are read for the first frame every 500 ms, starting 500 ms after

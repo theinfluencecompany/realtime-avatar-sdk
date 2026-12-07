@@ -477,3 +477,21 @@ test("android does not hold the microphone of a call the SDK minted as voice", a
     await act(async () => { renderer!.unmount(); });
   });
 });
+
+test("android leaves the app's microphone publication alone at release, even one published before the hold listened", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await onAndroid(async () => {
+    const f = controlledRoom(t);
+    const mounted = await mount({ grant, room: f.room, audio: true });
+    await act(async () => { f.room.emit(RoomEvent.SignalConnected); });
+    // The app's own microphone, muted, whose LocalTrackPublished the hold never saw (published on
+    // the room before the call mounted it).
+    const appMicrophone = { source: Track.Source.Microphone, isMuted: true };
+    t.mock.method(f.room.localParticipant, "getTrackPublication", (source: Track.Source) =>
+      source === Track.Source.Microphone ? appMicrophone : undefined);
+    await act(async () => { t.mock.timers.tick(12_000); });
+    await act(async () => {});
+    assert.deepEqual(microphoneWrites(f), [false], "releasing the hold unmuted the app's microphone publication");
+    await mounted.unmount();
+  });
+});

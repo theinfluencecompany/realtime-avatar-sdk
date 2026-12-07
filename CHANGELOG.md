@@ -35,15 +35,19 @@ first published version with Fish S3 Pro voices.
     connects before LiveKit's component listens, the room still publishes your
     `audio`/`video`/`screen` exactly once. A `room` you connected yourself before passing it gets no
     catch-up, as with LiveKit's own component.
+  - **A new token for the same session keeps an adopted room connected.** Once LiveKit's component
+    has adopted the room, a grant with a new `participant_token` or `livekit_url` but the same
+    `session_id` goes to LiveKit's own connect; the bridge no longer disconnects and reconnects it.
 - **On Android, the native room publishes the microphone after her first video frame, even when you
   set `audio`.** react-native-webrtc runs every Android WebRTC operation on one native thread, where
   a capture and publish at join queue ahead of her video. The microphone is held until her video
   receiver reports a frame (its stats are read every 500 ms, starting 500 ms after the
   subscription), the agent declares a voice call, or 12 seconds pass, and never again for that
-  grant. A grant `useLiveKitAvatarGrant` minted with `mode: "voice"` is not held;
-  `microphoneAfterVideo={false}` publishes at join for any other grant. An unmute you make during
-  the hold publishes at once and leaves the microphone yours: the release does not publish or unmute
-  it again. A mute with nothing published is not visible to the release, so mute through `audio`
+  grant. A grant the native entry's `useLiveKitAvatarGrant` minted with `mode: "voice"` is not held;
+  one minted through `realtime-avatar/react` or copied into a new object loses that default, so pass
+  `microphoneAfterVideo={false}` for it as for any other voice grant. An unmute you make during the
+  hold publishes at once and leaves the microphone yours: the release does not publish or unmute a
+  microphone the room already holds. A mute with nothing published is not visible to the release, so mute through `audio`
   (as `useRealtimeSession`'s `microphoneMuted` does). iOS does not hold.
 - **The native room keeps SCTP snap on with WebRTC 150.** It joins with
   `connectOptions.rtcConfig.enableSctpSnap: true` unless you set it, because livekit-client re-applies

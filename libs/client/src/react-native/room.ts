@@ -62,8 +62,9 @@ export type RealtimeAvatarLiveKitRoomProps = Omit<
    * Hold the microphone publish until her first video frame (or 12 seconds, or the agent declaring
    * a voice call). Default true on Android, false elsewhere: Android's WebRTC runs every operation
    * on one native thread, where a capture and publish at join queue ahead of her video. The default
-   * is false for a grant `useLiveKitAvatarGrant` minted with `mode: "voice"`; pass false yourself
-   * for a voice grant minted any other way.
+   * is false for a grant this entry's `useLiveKitAvatarGrant` minted with `mode: "voice"`; pass
+   * false yourself for a voice grant minted any other way, including through `realtime-avatar/react`
+   * or copied into a new object, both of which lose the voice default.
    *
    * An explicit enable during the hold (an unmute) publishes at once, and from then on the app owns
    * the microphone: the release does not publish or unmute it again. A mute the app makes while
@@ -227,10 +228,14 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
     heldRef.current = microphoneHeld;
     // Released after the signal connected: neither the room component nor the catch-up will
     // publish again, so the release does. Before it, the component publishes the real `audio`.
-    // A microphone the app published during the hold is the app's, muted or not.
+    // A microphone the app published is the app's, muted or not: one published during the hold,
+    // or any publication the room holds now (published before the hold listened). A publish still
+    // in flight has no public trace: livekit-client keeps `pendingPublishing` internal.
     const wanted = publishAudioRef.current;
+    const local = segment.room.localParticipant;
     if (!released || !wanted || !segment.signalConnected() || appOwnsMicrophoneRef.current) return;
-    segment.room.localParticipant
+    if (local.getTrackPublication(Track.Source.Microphone)) return;
+    local
       .setMicrophoneEnabled(true, typeof wanted === "boolean" ? undefined : wanted)
       .catch((error: unknown) => onErrorRef.current?.(error instanceof Error ? error : new Error(String(error))));
   }, [microphoneHeld, segment]);

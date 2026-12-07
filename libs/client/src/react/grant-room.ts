@@ -81,9 +81,11 @@ export function useGrantRoom(input: {
       return;
     }
     // A claim whose cleanup ran but whose check has not: StrictMode's replay of this same run,
-    // or another segment handed the same room before its component adopted it.
+    // or another segment handed the same room before its component adopted it. A room this
+    // segment's component adopted is the component's: a new token for it (same session, so the
+    // segment stays mounted) goes through LiveKit's own connect, never a disconnect here.
     const pending = connectClaims.get(room);
-    const inherited = pending?.released === true && pending.started;
+    const inherited = pending?.released === true && pending.started && !adoptedRef.current;
     const sameGrant = pending?.url === url && pending.token === token;
     // A different grant's attempt still in flight would be joined, not replaced, by this
     // connect: end it first. livekit-client runs a connect after a disconnect called before it.
