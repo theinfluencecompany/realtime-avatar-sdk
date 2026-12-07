@@ -1,6 +1,6 @@
 {
   "name": "realtime-avatar-mcp",
-  "version": "0.41.0",
+  "version": "0.42.0",
   "mcpName": "io.github.theinfluencecompany/realtime-avatar",
   "description": "MCP server for Realtime Avatar (realtimeavatar.ai): create and manage live talking AI avatars from your coding agent. Create an avatar from one image, declare its clip library and start a short test call (opt-in write tools), and read your avatars, credit balance and per-session bill.",
   "license": "MIT",
@@ -64,7 +64,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
-    "realtime-avatar": "0.41.0",
+    "realtime-avatar": "0.42.0",
     "zod": "^4.4.3"
   }
 }

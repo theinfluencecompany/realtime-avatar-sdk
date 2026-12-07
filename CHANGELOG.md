@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.42.0
+
+A minor release: the latest LiveKit stack, and a sooner call on React Native. It also carries
+everything in 0.41.0, which was tagged but never reached npm (its publish failed), so this is the
+first published version with Fish S3 Pro voices.
+
+### Changed
+
+- **LiveKit React Native 3.2 / WebRTC 150 are accepted and are now the tested group.** The
+  `@livekit/react-native-webrtc` peer range is `^144.2.0 || ^150.2.0`, so an app on either stack
+  resolves; `@livekit/react-native` `^3.0.0` and `livekit-client` `^2.22.3` are unchanged. The SDK
+  builds and tests on `@livekit/react-native@3.2.0`, `@livekit/react-native-webrtc@150.2.0`,
+  `livekit-client@2.26.2` and `@livekit/components-react@2.9.26`. WebRTC 150 renames its Android
+  native package to `io.livekit.reactnative.webrtc`; the SDK names neither package. Moving between
+  stacks needs rebuilt native binaries.
+- **`RealtimeAvatarLiveKitRoom` connects on the commit its grant mounts it** (web and native).
+  LiveKit's room component adopts a room in one commit and connects it in the next, after the whole
+  in-room tree has rendered and run its effects. The bridge now builds one room per grant with its
+  room options (or adopts the `room` you pass) and starts `connect` itself; LiveKit's own connect
+  joins that attempt, and unmount or a new grant disconnects it. If the signal connects before
+  LiveKit's component listens, the room still publishes your `audio`/`video` exactly once.
+- **On Android, the native room publishes the microphone after her first video frame.**
+  react-native-webrtc runs every Android WebRTC operation on one native thread, where a capture and
+  publish at join queue ahead of her video. The microphone is held until her video receiver reports
+  a frame, the agent declares a voice call, or 12 seconds pass, and never again for that grant.
+  `microphoneAfterVideo={false}` publishes at join (use it for voice calls). iOS does not hold.
+- **The native room keeps SCTP snap on with WebRTC 150.** It joins with
+  `connectOptions.rtcConfig.enableSctpSnap: true` unless you set it, because livekit-client re-applies
+  its configuration when the join answers and react-native-webrtc rebuilds it without the flag that
+  `@livekit/react-native` 3.1+ sets in the constructor. WebRTC 144 ignores the key.
+
+### Added
+
+- **A held connect prepares the grant's region.** With `connect={false}` and a grant, the room calls
+  `prepareConnection(url, token)` on the same room that later connects, which is what lets LiveKit
+  Cloud pin the region. A connect that starts at once is not preceded by a prepare, because the
+  connect fetches the region settings itself.
+
 ## 0.41.0
 
 A minor release: Fish S3 Pro voices.
