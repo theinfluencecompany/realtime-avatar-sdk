@@ -9,7 +9,14 @@
 // builds (or adopts) its Room and starts `connect` itself, on the grant's commit, and
 // the component's later `connect` joins that attempt: livekit-client returns the
 // in-flight `connectFuture` for a connect on a connecting room, and resolves at once on
-// a connected one. Unmount disconnects through the component's own cleanup.
+// a connected one.
+//
+// Disconnecting is split the same way. Once the component has adopted the room, its own
+// unmount cleanup disconnects it. Before that (the segment unmounts in the render its own
+// first commit triggered: the call is hidden or ended, the grant rotates) the component
+// never registered that cleanup, so the segment disconnects the room it started connecting.
+// It decides one microtask after its cleanup: StrictMode replays a mount's effects (run,
+// cleanup, run) inside one synchronous flush, and the replay re-claims the room first.
 //
 // Starting early opens one gap, closed by `CatchUpInitialPublication`: the component
 // publishes the caller's `audio`/`video`/`screen` from a `SignalConnected` listener it
@@ -18,7 +25,7 @@
 // ---------------------------------------------------------------------------
 import { createElement, useEffect, useRef } from "react";
 import type { ReactElement } from "react";
-import { Room, RoomEvent, type RoomConnectOptions, type RoomOptions } from "livekit-client";
+import { ConnectionState, Room, RoomEvent, type RoomConnectOptions, type RoomOptions } from "livekit-client";
 import type { LiveKitRoomProps } from "@livekit/components-react";
 import type { LiveKitSessionGrant } from "../livekit-grant";
 
@@ -27,7 +34,17 @@ export type GrantRoom = Readonly<{
   room: Room;
   /** True from `SignalConnected` for the connect this segment started until the room disconnects. */
   signalConnected: () => boolean;
+  /** Called from inside the room component once it adopted the room: its unmount disconnects it from then on. */
+  adopted: () => void;
 }>;
+
+/**
+ * The effect run that last asked a room to connect. `started` is whether the SDK started that
+ * connect (the room was disconnected), so a room the caller connected is never disconnected
+ * here; `released` is set by the run's cleanup, whose check runs one microtask later.
+ */
+type ConnectClaim = { url: string; token: string; started: boolean; released: boolean };
+const connectClaims = new WeakMap<Room, ConnectClaim>();
 
 /**
  * The Room for one grant, connecting on the commit that mounts it. Mount the caller keyed on
@@ -56,12 +73,28 @@ export function useGrantRoom(input: {
   const url = input.grant?.livekit_url;
   const token = input.grant?.participant_token;
   const { connect } = input;
+  const adoptedRef = useRef(false);
   useEffect(() => {
     if (!url || !token) return;
     if (!connect) {
       void room.prepareConnection(url, token);
       return;
     }
+    // A claim whose cleanup ran but whose check has not: StrictMode's replay of this same run,
+    // or another segment handed the same room before its component adopted it.
+    const pending = connectClaims.get(room);
+    const inherited = pending?.released === true && pending.started;
+    const sameGrant = pending?.url === url && pending.token === token;
+    // A different grant's attempt still in flight would be joined, not replaced, by this
+    // connect: end it first. livekit-client runs a connect after a disconnect called before it.
+    if (inherited && !sameGrant) void room.disconnect();
+    const claim: ConnectClaim = {
+      url,
+      token,
+      started: inherited || room.state === ConnectionState.Disconnected,
+      released: false,
+    };
+    connectClaims.set(room, claim);
     const onSignalConnected = (): void => {
       signalRef.current = true;
     };
@@ -75,11 +108,24 @@ export function useGrantRoom(input: {
     });
     return () => {
       room.off(RoomEvent.SignalConnected, onSignalConnected).off(RoomEvent.Disconnected, onDisconnected);
+      claim.released = true;
+      void Promise.resolve().then(() => {
+        if (connectClaims.get(room) !== claim) return;
+        connectClaims.delete(room);
+        if (claim.started && !adoptedRef.current) void room.disconnect();
+      });
     };
   }, [room, connect, url, token]);
   const segmentRef = useRef<GrantRoom | null>(null);
   if (segmentRef.current?.room !== room) {
-    segmentRef.current = { room, signalConnected: () => signalRef.current };
+    adoptedRef.current = false;
+    segmentRef.current = {
+      room,
+      signalConnected: () => signalRef.current,
+      adopted: () => {
+        adoptedRef.current = true;
+      },
+    };
   }
   return segmentRef.current;
 }
@@ -92,13 +138,15 @@ type InitialPublication = Pick<LiveKitRoomProps, "audio" | "video" | "screen" | 
  * component: it mounts in the commit that adopts the room, and its effect runs before the
  * component's own effects in that same synchronous flush. So either the signal already connected
  * (this publishes) or the component's listener is in place before any network event can run (the
- * component publishes). Exactly one of the two acts, on the same arguments.
+ * component publishes). Exactly one of the two acts, on the same arguments. Its mount is also how
+ * the segment learns the component adopted the room, and so owns disconnecting it.
  */
 export function CatchUpInitialPublication(props: InitialPublication & { segment: GrantRoom }): null {
   const latest = useRef(props);
   latest.current = props;
   useEffect(() => {
     const { segment, audio, video, screen, onError } = latest.current;
+    segment.adopted();
     if (!segment.signalConnected()) return;
     const participant = segment.room.localParticipant;
     Promise.all([

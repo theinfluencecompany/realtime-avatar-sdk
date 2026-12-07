@@ -19,13 +19,32 @@ first published version with Fish S3 Pro voices.
   LiveKit's room component adopts a room in one commit and connects it in the next, after the whole
   in-room tree has rendered and run its effects. The bridge now builds one room per grant with its
   room options (or adopts the `room` you pass) and starts `connect` itself; LiveKit's own connect
-  joins that attempt, and unmount or a new grant disconnects it. If the signal connects before
-  LiveKit's component listens, the room still publishes your `audio`/`video` exactly once.
-- **On Android, the native room publishes the microphone after her first video frame.**
-  react-native-webrtc runs every Android WebRTC operation on one native thread, where a capture and
-  publish at join queue ahead of her video. The microphone is held until her video receiver reports
-  a frame, the agent declares a voice call, or 12 seconds pass, and never again for that grant.
-  `microphoneAfterVideo={false}` publishes at join (use it for voice calls). iOS does not hold.
+  joins that attempt, and unmount or a new grant disconnects it. If the room unmounts before
+  LiveKit's component adopted it (the call is hidden or ended, or the grant rotates, in the render
+  the first commit triggered), the bridge disconnects the room it started connecting, after
+  StrictMode's simulated unmount has been replayed. It never disconnects a room you passed that was
+  already connected. What this changes for you:
+  - **The room is built during render**, once per grant, where LiveKit's component built it in an
+    effect: a `new Room(options)` now runs in the bridge's first render.
+  - **`options` no longer rebuild the room mid-call.** LiveKit's component built a new room whenever
+    `options` changed; the bridge reads `options` when it builds the grant's room and ignores later
+    changes until the next grant.
+  - **LiveKit's "the options object will be ignored" warning no longer shows** beside a `room` you
+    pass: the bridge no longer hands `options` to LiveKit's component.
+  - **The catch-up publication applies only when the bridge started the connect.** If the signal
+    connects before LiveKit's component listens, the room still publishes your
+    `audio`/`video`/`screen` exactly once. A `room` you connected yourself before passing it gets no
+    catch-up, as with LiveKit's own component.
+- **On Android, the native room publishes the microphone after her first video frame, even when you
+  set `audio`.** react-native-webrtc runs every Android WebRTC operation on one native thread, where
+  a capture and publish at join queue ahead of her video. The microphone is held until her video
+  receiver reports a frame (its stats are read every 500 ms, starting 500 ms after the
+  subscription), the agent declares a voice call, or 12 seconds pass, and never again for that
+  grant. A grant `useLiveKitAvatarGrant` minted with `mode: "voice"` is not held;
+  `microphoneAfterVideo={false}` publishes at join for any other grant. An unmute you make during
+  the hold publishes at once and leaves the microphone yours: the release does not publish or unmute
+  it again. A mute with nothing published is not visible to the release, so mute through `audio`
+  (as `useRealtimeSession`'s `microphoneMuted` does). iOS does not hold.
 - **The native room keeps SCTP snap on with WebRTC 150.** It joins with
   `connectOptions.rtcConfig.enableSctpSnap: true` unless you set it, because livekit-client re-applies
   its configuration when the join answers and react-native-webrtc rebuilds it without the flag that
@@ -33,6 +52,9 @@ first published version with Fish S3 Pro voices.
 
 ### Added
 
+- **`RTA_MEDIA_MODE_ATTR` (`"rta.media_mode"`) is part of the public wire surface.** It names the
+  agent attribute that reports the media the call delivers (`video` or `voice`); the Android
+  microphone hold releases on `voice`.
 - **A held connect prepares the grant's region.** With `connect={false}` and a grant, the room calls
   `prepareConnection(url, token)` on the same room that later connects, which is what lets LiveKit
   Cloud pin the region. A connect that starts at once is not preceded by a prepare, because the

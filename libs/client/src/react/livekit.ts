@@ -31,7 +31,7 @@ import { cameraPublishOptions } from "../camera";
 import { catchUpInitialPublication, useGrantRoom } from "./grant-room";
 import { RealtimeAvatarCapacityError } from "../errors";
 import type { AvatarSessionClient, RealtimeAvatarRequestOptions } from "../session-client";
-import type { LiveKitSessionGrant, LiveKitSessionRequest } from "../livekit-grant";
+import { recordRequestedMediaMode, type LiveKitSessionGrant, type LiveKitSessionRequest } from "../livekit-grant";
 import type {
   CapacityBusyResponse,
   LiveKitSessionReleaseReason,
@@ -629,6 +629,7 @@ export function useLiveKitAvatarGrant<
           // connects to THIS grant's livekit_url exclusively (below, via
           // RealtimeAvatarLiveKitRoom) — the hint never feeds the connect path.
           writeLiveKitUrlHint(result.grant.livekit_url);
+          if (request.mode) recordRequestedMediaMode(result.grant, request.mode);
           setState({ status: "ready", grant: result.grant, busy: null, error: null });
         })
         .catch((error: unknown) => {

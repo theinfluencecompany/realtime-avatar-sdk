@@ -25,6 +25,7 @@ import { AudioDeviceModule, AudioEngineMuteMode } from "@livekit/react-native-we
 import {
   RoomEvent,
   Track,
+  type LocalTrackPublication,
   type Participant,
   type RemoteTrack,
   type Room,
@@ -34,7 +35,7 @@ import {
 import { createElement, useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import { Platform } from "react-native";
-import type { LiveKitSessionGrant } from "../livekit-grant";
+import { requestedMediaMode, type LiveKitSessionGrant } from "../livekit-grant";
 import { cameraPublishOptions } from "../camera";
 import { catchUpInitialPublication, useGrantRoom } from "../react/grant-room";
 import { RTA_MEDIA_MODE_ATTR } from "../wire";
@@ -60,8 +61,14 @@ export type RealtimeAvatarLiveKitRoomProps = Omit<
   /**
    * Hold the microphone publish until her first video frame (or 12 seconds, or the agent declaring
    * a voice call). Default true on Android, false elsewhere: Android's WebRTC runs every operation
-   * on one native thread, where a capture and publish at join queue ahead of her video. Pass false
-   * for a voice call. An explicit enable during the hold (an unmute) publishes at once.
+   * on one native thread, where a capture and publish at join queue ahead of her video. The default
+   * is false for a grant `useLiveKitAvatarGrant` minted with `mode: "voice"`; pass false yourself
+   * for a voice grant minted any other way.
+   *
+   * An explicit enable during the hold (an unmute) publishes at once, and from then on the app owns
+   * the microphone: the release does not publish or unmute it again. A mute the app makes while
+   * nothing is published leaves no trace LiveKit reports, so mute through the `audio` prop (as
+   * `useRealtimeSession`'s `microphoneMuted` does), which the release reads.
    */
   microphoneAfterVideo?: boolean;
   children?: ReactNode;
@@ -195,9 +202,21 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
   const publishVideo = cameraPublishOptions(grant, video);
   const microphoneHeld = useMicrophoneAfterVideo(
     segment.room,
-    microphoneAfterVideo ?? Platform.OS === "android",
+    microphoneAfterVideo ?? (Platform.OS === "android" && requestedMediaMode(grant) !== "voice"),
     shouldConnect,
   );
+  // Nothing the SDK runs publishes a microphone while it is held, so one published then is the app's.
+  const appOwnsMicrophoneRef = useRef(false);
+  useEffect(() => {
+    if (!microphoneHeld) return;
+    const onPublished = (publication: LocalTrackPublication): void => {
+      if (publication.source === Track.Source.Microphone) appOwnsMicrophoneRef.current = true;
+    };
+    segment.room.on(RoomEvent.LocalTrackPublished, onPublished);
+    return () => {
+      segment.room.off(RoomEvent.LocalTrackPublished, onPublished);
+    };
+  }, [microphoneHeld, segment]);
   const onErrorRef = useRef(roomProps.onError);
   onErrorRef.current = roomProps.onError;
   const publishAudioRef = useRef(publishAudio);
@@ -208,8 +227,9 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
     heldRef.current = microphoneHeld;
     // Released after the signal connected: neither the room component nor the catch-up will
     // publish again, so the release does. Before it, the component publishes the real `audio`.
+    // A microphone the app published during the hold is the app's, muted or not.
     const wanted = publishAudioRef.current;
-    if (!released || !wanted || !segment.signalConnected()) return;
+    if (!released || !wanted || !segment.signalConnected() || appOwnsMicrophoneRef.current) return;
     segment.room.localParticipant
       .setMicrophoneEnabled(true, typeof wanted === "boolean" ? undefined : wanted)
       .catch((error: unknown) => onErrorRef.current?.(error instanceof Error ? error : new Error(String(error))));
@@ -257,7 +277,16 @@ export function nativeConnectOptions(options: RoomConnectOptions | undefined): R
  * integration that measured this already tells its user the video is slow.
  */
 const MICROPHONE_AFTER_VIDEO_TIMEOUT_MS = 12_000;
-const FIRST_FRAME_POLL_MS = 250;
+/**
+ * How often her video receiver's stats are read for a first frame, starting this long after the
+ * subscription. No public API reports a remote track's first frame to the room: RTCView's
+ * `onDimensionsChange` belongs to whichever view the app renders, and react-native-webrtc's remote
+ * `mute`/`unmute` waits three seconds and never reports a track that starts flowing. Every stats
+ * read queues on the same Android WebRTC thread the hold keeps free, so reads start only after the
+ * subscription's own answer has gone out, and run at most 24 times per video track before the timeout. The cost is
+ * up to half a second of extra hold after her first frame.
+ */
+const FIRST_FRAME_POLL_MS = 500;
 
 /**
  * Whether the microphone publish is still held for her first video frame.
@@ -266,8 +295,9 @@ const FIRST_FRAME_POLL_MS = 250;
  * capture and publish started at join queues beside the avatar video's subscription answer and its
  * first frame. While held, the room publishes no microphone. It is released, once and for good,
  * by the first frame her video receiver reports (`framesDecoded` or `framesReceived` above zero in
- * its inbound-rtp stats), by the agent declaring a voice call (`rta.media_mode`), or by the
- * timeout, whose clock starts when the room starts connecting.
+ * its inbound-rtp stats, read every {@link FIRST_FRAME_POLL_MS} from that long after the
+ * subscription), by the agent declaring a voice call (`rta.media_mode`), or by the timeout, whose
+ * clock starts when the room starts connecting.
  */
 export function useMicrophoneAfterVideo(room: Room, hold: boolean, connecting: boolean): boolean {
   const [released, setReleased] = useState(false);
@@ -285,6 +315,13 @@ export function useMicrophoneAfterVideo(room: Room, hold: boolean, connecting: b
     const watchFrames = (track: RemoteTrack | undefined): void => {
       if (!track || track.kind !== Track.Kind.Video || watched.has(track)) return;
       watched.add(track);
+      const schedule = (): void => {
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          void read();
+        }, FIRST_FRAME_POLL_MS);
+        timers.add(timer);
+      };
       const read = async (): Promise<void> => {
         if (done) return;
         try {
@@ -297,15 +334,9 @@ export function useMicrophoneAfterVideo(room: Room, hold: boolean, connecting: b
         } catch {
           // A receiver that cannot report stats leaves the release to the timeout.
         }
-        if (!done) {
-          const timer = setTimeout(() => {
-            timers.delete(timer);
-            void read();
-          }, FIRST_FRAME_POLL_MS);
-          timers.add(timer);
-        }
+        if (!done) schedule();
       };
-      void read();
+      schedule();
     };
     const readMode = (participant: Participant): void => {
       if (participant.attributes?.[RTA_MEDIA_MODE_ATTR] === "voice") release();

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test, type TestContext } from "node:test";
 import { runInThisContext } from "node:vm";
-import { createElement, useEffect, type ComponentType, type ReactNode } from "react";
+import { StrictMode, createElement, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { build } from "esbuild";
 import type { RealtimeAvatarLiveKitRoomProps } from "../src/react/index.ts";
@@ -13,8 +13,17 @@ import type { RealtimeAvatarLiveKitRoomProps } from "../src/react/index.ts";
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
 const require = createRequire(import.meta.url);
 const livekit: typeof import("livekit-client") = require("livekit-client");
-const { Room, RoomEvent } = livekit;
+const { Room, RoomEvent, ConnectionState } = livekit;
 type LiveKitRoomInstance = InstanceType<typeof Room>;
+// Every Room the bridge builds for itself passes through here, so a test can control the rooms
+// the SDK owns, not only a room it was handed.
+let onRoomBuilt: ((room: LiveKitRoomInstance) => void) | undefined;
+class TrackedRoom extends Room {
+  constructor(...args: ConstructorParameters<typeof Room>) {
+    super(...args);
+    onRoomBuilt?.(this);
+  }
+}
 
 const bundle = await build({
   entryPoints: [new URL("../src/react/livekit.ts", import.meta.url).pathname],
@@ -24,7 +33,7 @@ const module: { exports: { RealtimeAvatarLiveKitRoom?: ComponentType<RealtimeAva
 // This realm, not a new context: arguments built inside the bridge must compare deep-equal here.
 const load: unknown = runInThisContext(`(function (module, exports, require) {${bundle.outputFiles[0].text}\n})`);
 assert.ok(typeof load === "function");
-load(module, module.exports, require);
+load(module, module.exports, (id: string): unknown => (id === "livekit-client" ? { ...livekit, Room: TrackedRoom } : require(id)));
 const Bridge = module.exports.RealtimeAvatarLiveKitRoom;
 assert.ok(Bridge);
 
@@ -35,8 +44,7 @@ const grant = (id = "web-test"): NonNullable<RealtimeAvatarLiveKitRoomProps["gra
   stt_mode: "server", room_created: true, dispatch_created: true,
 });
 
-function controlledRoom(t: TestContext) {
-  const room = new Room();
+function controlledRoom(t: TestContext, room: LiveKitRoomInstance = new Room()) {
   const connect = t.mock.method(room, "connect", async () => {});
   const prepare = t.mock.method(room, "prepareConnection", async () => {});
   const disconnect = t.mock.method(room, "disconnect", async () => {});
@@ -149,4 +157,115 @@ test("installed livekit-client: a connect on a connecting room joins the attempt
     if (previous) Object.defineProperty(scope, "RTCPeerConnection", previous);
     else delete scope.RTCPeerConnection;
   }
+});
+
+// A parent that takes the call away in the render its own first commit triggers: the segment
+// mounts, starts connecting, and is gone before LiveKit's room component adopted the room.
+function hiddenOnMount(bridge: Partial<RealtimeAvatarLiveKitRoomProps>) {
+  return function Host() {
+    const [show, setShow] = useState(true);
+    useEffect(() => { setShow(false); }, []);
+    return show ? createElement(Bridge!, { grant: grant(), renderRoomAudio: false, playoutDelaySeconds: false, ...bridge }) : null;
+  };
+}
+
+test("web room disconnects the room it started connecting when it unmounts before LiveKitRoom adopted it", async (t) => {
+  const f = controlledRoom(t);
+  let renderer: ReactTestRenderer | undefined;
+  await act(async () => { renderer = create(createElement(hiddenOnMount({ room: f.room }))); });
+  await act(async () => {});
+  assert.deepEqual(
+    { connect: f.connect.mock.callCount(), disconnect: f.disconnect.mock.callCount() },
+    { connect: 1, disconnect: 1 },
+    "a segment that never reached LiveKitRoom left its room connecting",
+  );
+  await act(async () => { renderer!.unmount(); });
+});
+
+test("web room under StrictMode disconnects on the real unmount before adoption, not the simulated one", async (t) => {
+  // StrictMode replays the mount effect (connect, cleanup, connect): the simulated unmount must
+  // not tear the room down, the real one must.
+  const strict = controlledRoom(t);
+  let renderer: ReactTestRenderer | undefined;
+  await act(async () => { renderer = create(createElement(StrictMode, null, createElement(hiddenOnMount({ room: strict.room })))); });
+  await act(async () => {});
+  assert.deepEqual(
+    { connect: strict.connect.mock.callCount(), disconnect: strict.disconnect.mock.callCount() },
+    { connect: 2, disconnect: 1 },
+    "StrictMode: the room outlived its segment",
+  );
+  await act(async () => { renderer!.unmount(); });
+});
+
+test("web room under StrictMode keeps the room it connects while the segment stays mounted", async (t) => {
+  const f = controlledRoom(t);
+  let renderer: ReactTestRenderer | undefined;
+  const element = () => createElement(StrictMode, null, createElement(Bridge!, {
+    grant: grant(), room: f.room, renderRoomAudio: false, playoutDelaySeconds: false,
+  }));
+  await act(async () => { renderer = create(element()); });
+  await act(async () => {});
+  await act(async () => { renderer!.update(element()); });
+  assert.equal(f.disconnect.mock.callCount(), 0, "StrictMode's simulated unmount disconnected a live segment's room");
+  assert.ok(f.connect.mock.callCount() >= 1);
+  await act(async () => { renderer!.unmount(); });
+  assert.ok(f.disconnect.mock.callCount() >= 1, "the adopted room outlived its segment");
+});
+
+test("web room never disconnects a passed room it did not connect", async (t) => {
+  // Already connected by the caller (a prejoined room): the bridge's connect is a no-op on it.
+  const connected = controlledRoom(t);
+  connected.room.state = ConnectionState.Connected;
+  let renderer: ReactTestRenderer | undefined;
+  await act(async () => { renderer = create(createElement(hiddenOnMount({ room: connected.room }))); });
+  await act(async () => {});
+  assert.equal(connected.disconnect.mock.callCount(), 0, "the caller's connected room was disconnected");
+  await act(async () => { renderer!.unmount(); });
+
+  // A held connect only prepares.
+  const held = controlledRoom(t);
+  await act(async () => { renderer = create(createElement(hiddenOnMount({ room: held.room, connect: false }))); });
+  await act(async () => {});
+  assert.equal(held.disconnect.mock.callCount(), 0, "a room the bridge only prepared was disconnected");
+  await act(async () => { renderer!.unmount(); });
+});
+
+test("web room rotating its grant before LiveKitRoom adopted the first disconnects only the first room", async (t) => {
+  const built: ReturnType<typeof controlledRoom>[] = [];
+  onRoomBuilt = (room) => { built.push(controlledRoom(t, room)); };
+  t.after(() => { onRoomBuilt = undefined; });
+  function Host() {
+    const [current, setCurrent] = useState(() => grant("first"));
+    useEffect(() => { setCurrent(grant("second")); }, []);
+    return createElement(Bridge!, { grant: current, renderRoomAudio: false, playoutDelaySeconds: false });
+  }
+  let renderer: ReactTestRenderer | undefined;
+  await act(async () => { renderer = create(createElement(Host)); });
+  await act(async () => {});
+  assert.equal(built.length, 2, "one SDK-built room per grant");
+  const [first, second] = built;
+  assert.deepEqual(first.connect.mock.calls.map((call) => call.arguments[1]), ["token-first"]);
+  assert.equal(first.disconnect.mock.callCount(), 1, "the rotated-away grant's room was left connecting");
+  assert.equal(second.connect.mock.calls[0]?.arguments[1], "token-second");
+  assert.equal(second.disconnect.mock.callCount(), 0, "the new grant's room was torn down");
+  await act(async () => { renderer!.unmount(); });
+  assert.ok(second.disconnect.mock.callCount() >= 1);
+});
+
+test("web room rotating a passed room to a new grant before adoption drops the old token's attempt", async (t) => {
+  const f = controlledRoom(t);
+  const order: string[] = [];
+  f.connect.mock.mockImplementation(async (_url: string, token: string) => { order.push(`connect:${token}`); });
+  f.disconnect.mock.mockImplementation(async () => { order.push("disconnect"); });
+  function Host() {
+    const [current, setCurrent] = useState(() => grant("first"));
+    useEffect(() => { setCurrent(grant("second")); }, []);
+    return createElement(Bridge!, { grant: current, room: f.room, renderRoomAudio: false, playoutDelaySeconds: false });
+  }
+  let renderer: ReactTestRenderer | undefined;
+  await act(async () => { renderer = create(createElement(Host)); });
+  await act(async () => {});
+  assert.deepEqual(order.slice(0, 3), ["connect:token-first", "disconnect", "connect:token-second"]);
+  assert.equal(order.filter((entry) => entry === "disconnect").length, 1, "the new grant's attempt was torn down");
+  await act(async () => { renderer!.unmount(); });
 });

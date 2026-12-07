@@ -90,8 +90,13 @@ react-native-webrtc runs every WebRTC operation on one native thread, so a micro
 publish started at join queues ahead of the avatar video's subscription answer and its first frame.
 `RealtimeAvatarLiveKitRoom` holds the microphone until her video receiver reports a frame, the agent
 declares a voice call, or 12 seconds pass, whichever is first, and never holds it again for that
-grant. Meanwhile `microphone.status` reads `pending`. Pass `microphoneAfterVideo={false}` for a voice
-call or to publish at join; an explicit unmute during the hold publishes at once. iOS does not hold.
+grant. Meanwhile `microphone.status` reads `pending`. A grant `useLiveKitAvatarGrant` minted with
+`mode: "voice"` is not held. Pass `microphoneAfterVideo={false}` for a voice grant minted any other way,
+or to publish at join. An explicit unmute during the hold publishes at once, and the release then
+leaves the microphone as the app set it. Mute through the room's `audio` prop (as
+`useRealtimeSession`'s `microphoneMuted` does): a mute made while nothing is published is not visible
+to the release. Her video's stats are read for the first frame every 500 ms, starting 500 ms after
+the subscription. iOS does not hold.
 
 **On WebRTC 150 the room keeps SCTP snap on.** `@livekit/react-native` 3.1 and later enable it by
 default in the `RTCPeerConnection` constructor, but livekit-client re-applies its configuration when

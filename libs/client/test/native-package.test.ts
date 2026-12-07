@@ -5,7 +5,7 @@ import { registerHooks } from "node:module";
 import { test, type TestContext } from "node:test";
 import { createElement, useEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { Room, RoomEvent, ConnectionState } from "livekit-client";
+import { Room, RoomEvent, ConnectionState, Track } from "livekit-client";
 import { LKFeatureContext } from "@livekit/components-react";
 import { useContext } from "react";
 import { z } from "zod";
@@ -334,7 +334,7 @@ test("android holds the microphone until her first video frame, then publishes i
     await act(async () => { f.room.emit(RoomEvent.TrackSubscribed, videoTrack(frames) as never, {} as never, {} as never); });
     assert.deepEqual(microphoneWrites(f), [false], "subscription alone is not her first frame");
     frames.decoded = 1;
-    await act(async () => { t.mock.timers.tick(250); });
+    await act(async () => { t.mock.timers.tick(500); });
     await act(async () => {});
     assert.deepEqual(f.microphone.mock.calls.map((call) => call.arguments), [[false, undefined], [true, { echoCancellation: true }]]);
     await act(async () => { t.mock.timers.tick(20_000); });
@@ -398,5 +398,82 @@ test("android never publishes a held microphone into a room that already disconn
     await act(async () => { t.mock.timers.tick(12_000); });
     assert.deepEqual(microphoneWrites(f), [false]);
     await mounted.unmount();
+  });
+});
+
+test("android reads her video's stats only after the subscription has had time to answer, every 500 ms", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await onAndroid(async () => {
+    const f = controlledRoom(t);
+    const mounted = await mount({ grant, room: f.room });
+    await act(async () => { f.room.emit(RoomEvent.SignalConnected); });
+    let reads = 0;
+    const track = {
+      kind: "video",
+      getRTCStatsReport: async () => {
+        reads += 1;
+        return new Map([["inbound", { type: "inbound-rtp", framesDecoded: 0, framesReceived: 0 }]]);
+      },
+    };
+    await act(async () => { f.room.emit(RoomEvent.TrackSubscribed, track as never, {} as never, {} as never); });
+    assert.equal(reads, 0, "a stats read queued on the WebRTC thread beside the subscription's own answer");
+    await act(async () => { t.mock.timers.tick(499); });
+    assert.equal(reads, 0);
+    await act(async () => { t.mock.timers.tick(1); });
+    await act(async () => {});
+    assert.equal(reads, 1);
+    await act(async () => { t.mock.timers.tick(500); });
+    await act(async () => {});
+    assert.equal(reads, 2);
+    await mounted.unmount();
+  });
+});
+
+test("android leaves a microphone the app published and muted during the hold as the app left it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await onAndroid(async () => {
+    const f = controlledRoom(t);
+    const mounted = await mount({ grant, room: f.room, audio: true });
+    await act(async () => { f.room.emit(RoomEvent.SignalConnected); });
+    // The app unmutes during the hold (LiveKit publishes the track), then mutes again.
+    const local = f.room.localParticipant;
+    await act(async () => {
+      await local.setMicrophoneEnabled(true);
+      f.room.emit(RoomEvent.LocalTrackPublished, { source: Track.Source.Microphone, isMuted: false } as never, local);
+      await local.setMicrophoneEnabled(false);
+    });
+    await act(async () => { t.mock.timers.tick(12_000); });
+    await act(async () => {});
+    assert.deepEqual(microphoneWrites(f), [false, true, false], "releasing the hold re-enabled a microphone the app had muted");
+    await mounted.unmount();
+  });
+});
+
+test("android does not hold the microphone of a call the SDK minted as voice", async (t) => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  t.after(() => { globalThis.fetch = previousFetch; });
+  await onAndroid(async () => {
+    const f = controlledRoom(t);
+    type GrantClient = Parameters<typeof sdk.useLiveKitAvatarGrant>[0]["client"];
+    const client = {
+      createLiveKitSessionOrBusy: async () => ({ status: "ready" as const, grant: { ...grant, session_id: "voice-call" } }),
+      releaseLiveKitSession: async () => true,
+      releaseLiveKitSessionBeacon: () => false,
+      releaseLiveKitQueueTicket: async () => true,
+      releaseLiveKitQueueTicketBeacon: () => false,
+    } as unknown as GrantClient;
+    const session = { avatarId: "ava_test", mode: "voice" as const };
+    function VoiceCall() {
+      const state = sdk.useLiveKitAvatarGrant({ client, session });
+      return createElement(sdk.RealtimeAvatarLiveKitRoom, { grant: state.grant, room: f.room });
+    }
+    let renderer: ReactTestRenderer | undefined;
+    await act(async () => { renderer = create(createElement(VoiceCall)); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    assert.equal(f.connect.mock.callCount() >= 1, true, "the minted grant never reached the room");
+    await act(async () => { f.room.emit(RoomEvent.SignalConnected); });
+    assert.deepEqual(microphoneWrites(f), [true], "a voice call waited for a video frame that never comes");
+    await act(async () => { renderer!.unmount(); });
   });
 });
