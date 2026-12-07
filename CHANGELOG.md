@@ -37,6 +37,9 @@ first published version with Fish S3 Pro voices.
   `prepareConnection(url, token)` on the same room that later connects, which is what lets LiveKit
   Cloud pin the region. A connect that starts at once is not preceded by a prepare, because the
   connect fetches the region settings itself.
+- The spec is re-vendored from the deployed platform. Only the recording contract changed: its
+  generated note on `DEFAULT_RECORDING_RETENTION_DAYS` now says a workspace may set a shorter
+  retention period, after which the platform deletes the media. No type or value changed.
 
 ## 0.41.0
 
