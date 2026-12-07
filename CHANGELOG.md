@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.42.0
+
+A minor release: the latest LiveKit stack, and a sooner call on React Native. It also carries
+everything in 0.41.0, which was tagged but never reached npm (its publish failed), so this is the
+first published version with Fish S3 Pro voices.
+
+### Changed
+
+- **LiveKit React Native 3.2 / WebRTC 150 are accepted and are now the tested group.** The
+  `@livekit/react-native-webrtc` peer range is `^144.2.0 || ^150.2.0`, so an app on either stack
+  resolves; `@livekit/react-native` `^3.0.0` and `livekit-client` `^2.22.3` are unchanged. The SDK
+  builds and tests on `@livekit/react-native@3.2.0`, `@livekit/react-native-webrtc@150.2.0`,
+  `livekit-client@2.26.2` and `@livekit/components-react@2.9.26`. WebRTC 150 renames its Android
+  native package to `io.livekit.reactnative.webrtc`; the SDK names neither package. Moving between
+  stacks needs rebuilt native binaries.
+- **`RealtimeAvatarLiveKitRoom` connects on the commit its grant mounts it** (web and native).
+  LiveKit's room component adopts a room in one commit and connects it in the next, after the whole
+  in-room tree has rendered and run its effects. The bridge now builds one room per grant with its
+  room options (or adopts the `room` you pass) and starts `connect` itself; LiveKit's own connect
+  joins that attempt, and unmount or a new grant disconnects it. If the room unmounts before
+  LiveKit's component adopted it (the call is hidden or ended, or the grant rotates, in the render
+  the first commit triggered), the bridge disconnects the room it started connecting, after
+  StrictMode's simulated unmount has been replayed. It never disconnects a room you passed that was
+  already connected. What this changes for you:
+  - **The room is built during render**, once per grant, where LiveKit's component built it in an
+    effect: a `new Room(options)` now runs in the bridge's first render.
+  - **`options` no longer rebuild the room mid-call.** LiveKit's component built a new room whenever
+    `options` changed; the bridge reads `options` when it builds the grant's room and ignores later
+    changes until the next grant.
+  - **LiveKit's "the options object will be ignored" warning no longer shows** beside a `room` you
+    pass: the bridge no longer hands `options` to LiveKit's component.
+  - **The catch-up publication applies only when the bridge started the connect.** If the signal
+    connects before LiveKit's component listens, the room still publishes your
+    `audio`/`video`/`screen` exactly once. A `room` you connected yourself before passing it gets no
+    catch-up, as with LiveKit's own component.
+  - **A new token for the same session keeps an adopted room connected.** Once LiveKit's component
+    has adopted the room, a grant with a new `participant_token` or `livekit_url` but the same
+    `session_id` goes to LiveKit's own connect; the bridge no longer disconnects and reconnects it.
+- **On Android, the native room publishes the microphone after her first video frame, even when you
+  set `audio`.** react-native-webrtc runs every Android WebRTC operation on one native thread, where
+  a capture and publish at join queue ahead of her video. The microphone is held until her video
+  receiver reports a frame (its stats are read every 500 ms, starting 500 ms after the
+  subscription), the agent declares a voice call, or 12 seconds pass, and never again for that
+  grant. A grant the native entry's `useLiveKitAvatarGrant` minted with `mode: "voice"` is not held;
+  one minted through `realtime-avatar/react` or copied into a new object loses that default, so pass
+  `microphoneAfterVideo={false}` for it as for any other voice grant. An unmute you make during the
+  hold publishes at once and leaves the microphone yours: the release does not publish or unmute a
+  microphone the room already holds. A mute with nothing published is not visible to the release, so mute through `audio`
+  (as `useRealtimeSession`'s `microphoneMuted` does). iOS does not hold.
+- **The native room keeps SCTP snap on with WebRTC 150.** It joins with
+  `connectOptions.rtcConfig.enableSctpSnap: true` unless you set it, because livekit-client re-applies
+  its configuration when the join answers and react-native-webrtc rebuilds it without the flag that
+  `@livekit/react-native` 3.1+ sets in the constructor. WebRTC 144 ignores the key.
+
+### Added
+
+- **`RTA_MEDIA_MODE_ATTR` (`"rta.media_mode"`) is part of the public wire surface.** It names the
+  agent attribute that reports the media the call delivers (`video` or `voice`); the Android
+  microphone hold releases on `voice`.
+- **A held connect prepares the grant's region.** With `connect={false}` and a grant, the room calls
+  `prepareConnection(url, token)` on the same room that later connects, which is what lets LiveKit
+  Cloud pin the region. A connect that starts at once is not preceded by a prepare, because the
+  connect fetches the region settings itself.
+- The spec is re-vendored from the deployed platform. Only the recording contract changed: its
+  generated note on `DEFAULT_RECORDING_RETENTION_DAYS` now says a workspace may set a shorter
+  retention period, after which the platform deletes the media. No type or value changed.
+
 ## 0.41.0
 
 A minor release: Fish S3 Pro voices.

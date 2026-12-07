@@ -210,6 +210,21 @@ and every later call then publishes a microphone that reads unmuted and carries 
 `RealtimeAvatarLiveKitRoom` clears it each time its microphone goes live; a room you compose yourself
 needs `useClearStaleInputMute(room)` inside it.
 
+**React Native on Android publishes the microphone after her first video frame**, because its WebRTC
+runs every operation on one native thread and a capture at join queues ahead of her video. The
+microphone reads `pending` until her first frame, a voice agent, or 12 seconds. A grant
+`useLiveKitAvatarGrant` minted with `mode: "voice"` is not held; for a voice grant minted any other
+way, pass `microphoneAfterVideo={false}` to `RealtimeAvatarLiveKitRoom`. Do not add a second
+`setMicrophoneEnabled(true)` writer to work around the wait. It defeats the hold, and an explicit
+unmute already publishes at once; after one, the release leaves the microphone to the app. Mute
+through the room's `audio` prop: a mute with nothing published is invisible to the release.
+
+`RealtimeAvatarLiveKitRoom` (web and native) starts connecting on the commit its grant mounts it,
+one room per grant, instead of one commit later as LiveKit's own room component does. A room you
+pass as `room` is adopted and connected the same way, so there is no need to call `room.connect` yourself.
+If the room unmounts before LiveKit's component adopted the room, the bridge disconnects a room it
+started connecting (never one you had already connected); after adoption, LiveKit's unmount does.
+
 Mic capture needs a secure origin: https, or `http://localhost`. A LAN address over plain
 HTTP leaves `navigator.mediaDevices` undefined, which surfaces as a `TypeError` naming a
 property rather than the reason.

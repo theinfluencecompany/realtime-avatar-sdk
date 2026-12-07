@@ -1,6 +1,6 @@
 {
   "name": "realtime-avatar",
-  "version": "0.41.0",
+  "version": "0.42.0",
   "description": "Realtime Avatar (realtimeavatar.ai) SDK for real-time AI avatars: live, interruptible talking characters with voice and lip-synced video over LiveKit WebRTC, for Node servers, React and React Native. The server entries hold your API key; the React, React Native and browser entries never can.",
   "license": "MIT",
   "author": "The Influence Company",
@@ -128,10 +128,10 @@
   "devDependencies": {
     "tsup": "8.5.1",
     "typescript": "5.9.3",
-    "@livekit/components-react": "2.9.21",
-    "@livekit/react-native": "3.0.0",
-    "@livekit/react-native-webrtc": "144.2.0",
-    "livekit-client": "2.22.3",
+    "@livekit/components-react": "2.9.26",
+    "@livekit/react-native": "3.2.0",
+    "@livekit/react-native-webrtc": "150.2.0",
+    "livekit-client": "2.26.2",
     "@types/react": "19.2.7",
     "react": "19.2.7",
     "react-dom": "19.2.7",
@@ -141,7 +141,7 @@
   "peerDependencies": {
     "@livekit/components-react": "^2.9.0",
     "@livekit/react-native": "^3.0.0",
-    "@livekit/react-native-webrtc": "^144.2.0",
+    "@livekit/react-native-webrtc": "^144.2.0 || ^150.2.0",
     "react": ">=18",
     "react-dom": ">=18",
     "react-native": ">=0.78",

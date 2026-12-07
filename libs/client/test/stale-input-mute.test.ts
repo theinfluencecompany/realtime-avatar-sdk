@@ -47,6 +47,7 @@ function load(t: TestContext, engine: Engine = {}) {
     module, exports: module.exports,
     // Read at call time so the mocked timers and clock reach the bridge inside the sandbox.
     setTimeout: (run: () => void, ms: number) => setTimeout(run, ms),
+    clearTimeout: (timer: ReturnType<typeof setTimeout>) => clearTimeout(timer),
     Date: { now: () => Date.now() },
     require: (name: string) => {
       if (name === "react-native") return { Platform: { OS: engine.os ?? "ios" } };

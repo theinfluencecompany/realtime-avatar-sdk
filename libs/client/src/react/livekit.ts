@@ -28,9 +28,10 @@ import {
   DEFAULT_AVATAR_PLAYOUT_DELAY_SECONDS,
 } from "../../../browser/src/playout-delay";
 import { cameraPublishOptions } from "../camera";
+import { catchUpInitialPublication, useGrantRoom } from "./grant-room";
 import { RealtimeAvatarCapacityError } from "../errors";
 import type { AvatarSessionClient, RealtimeAvatarRequestOptions } from "../session-client";
-import type { LiveKitSessionGrant, LiveKitSessionRequest } from "../livekit-grant";
+import { recordRequestedMediaMode, type LiveKitSessionGrant, type LiveKitSessionRequest } from "../livekit-grant";
 import type {
   CapacityBusyResponse,
   LiveKitSessionReleaseReason,
@@ -628,6 +629,7 @@ export function useLiveKitAvatarGrant<
           // connects to THIS grant's livekit_url exclusively (below, via
           // RealtimeAvatarLiveKitRoom) — the hint never feeds the connect path.
           writeLiveKitUrlHint(result.grant.livekit_url);
+          if (request.mode) recordRequestedMediaMode(result.grant, request.mode);
           setState({ status: "ready", grant: result.grant, busy: null, error: null });
         })
         .catch((error: unknown) => {
@@ -794,8 +796,17 @@ function AvatarPlayoutCushion({ seconds }: { seconds: number }): null {
   return null;
 }
 
-/** Thin typed bridge from a Realtime Avatar grant into LiveKitRoom. */
+/**
+ * Thin typed bridge from a Realtime Avatar grant into LiveKitRoom. Each grant gets its own room
+ * (or adopts `room`), which starts connecting on the commit the grant mounts it — see
+ * {@link useGrantRoom}.
+ */
 export function RealtimeAvatarLiveKitRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
+  // A new grant owns a new room and bridge; an old room must not report its agent into it.
+  return createElement(GrantSegmentRoom, { ...props, key: props.grant?.session_id ?? "no-session" });
+}
+
+function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
   const {
     grant,
     connect = true,
@@ -805,6 +816,8 @@ export function RealtimeAvatarLiveKitRoom(props: RealtimeAvatarLiveKitRoomProps)
     renderRoomAudio = true,
     playoutDelaySeconds = DEFAULT_AVATAR_PLAYOUT_DELAY_SECONDS,
     children,
+    room: passedRoom,
+    connectOptions,
     ...roomProps
   } = props;
   const shouldConnect = Boolean(grant && connect);
@@ -827,19 +840,24 @@ export function RealtimeAvatarLiveKitRoom(props: RealtimeAvatarLiveKitRoomProps)
   // this subscriber-only avatar video and avoids wasting layers if an adopter also
   // publishes local video. Spreading `options` last still lets an adopter override both.
   const roomOptions = { adaptiveStream: false, dynacast: true, ...options };
+  const segment = useGrantRoom({ grant, connect: shouldConnect, room: passedRoom, options: roomOptions, connectOptions });
+  const publishAudio = audio ?? publishesMicrophoneByDefault(grant);
+  const publishVideo = cameraPublishOptions(grant, video);
   return createElement(
     LiveKitRoom,
     {
       ...roomProps,
-      // A new grant owns a new room and bridge; an old room must not report its agent into it.
-      key: grant?.session_id ?? "no-session",
+      room: segment.room,
+      connectOptions,
       serverUrl: grant?.livekit_url,
       token: grant?.participant_token,
       connect: shouldConnect,
-      audio: audio ?? publishesMicrophoneByDefault(grant),
-      video: cameraPublishOptions(grant, video),
-      options: roomOptions,
+      audio: publishAudio,
+      video: publishVideo,
     },
+    catchUpInitialPublication(segment, {
+      audio: publishAudio, video: publishVideo, screen: roomProps.screen, onError: roomProps.onError,
+    }),
     createElement(Fragment, null, cushion, children, roomAudio),
   );
 }

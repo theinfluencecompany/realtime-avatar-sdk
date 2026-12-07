@@ -11266,7 +11266,7 @@
   },
   "x-recording-contract": {
     "source": "/recording.contract.ts",
-    "sha256": "f32b468bb70561d26ae376954242c50364100147eacb66a966398d5115d98016"
+    "sha256": "782359565b154bab7686a17fd4f1f7b8a8233c50db7b11229adeaad56cb60c86"
   },
   "x-render-contract": {
     "source": "/render.contract.ts",
