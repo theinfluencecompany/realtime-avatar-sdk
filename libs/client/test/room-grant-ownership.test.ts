@@ -24,7 +24,7 @@ for (const platform of ["react/livekit", "react-native/room"]) {
     });
     const module: { exports: { RealtimeAvatarLiveKitRoom?: ComponentType<RealtimeAvatarLiveKitRoomProps> } } = { exports: {} };
     runInNewContext(bundle.outputFiles[0].text, {
-      module, exports: module.exports,
+      module, exports: module.exports, setTimeout, clearTimeout,
       require: (name: string) => name === "@livekit/components-react" || name === "@livekit/react-native"
         ? { ...require("@livekit/components-react"), LiveKitRoom: Room,
           AudioSession: { startAudioSession() {}, stopAudioSession() {} } }

@@ -29,6 +29,7 @@ import type { AvatarSessionClient } from "../session-client";
 import type { LiveKitSessionGrant, LiveKitSessionRequest } from "../livekit-grant";
 import {
   RTA_LIFECYCLE_TOPIC,
+  RTA_MEDIA_MODE_ATTR,
   lifecycleServerFrameSchema,
   type CapacityBusyResponse,
   type LLMProvider,
@@ -1606,7 +1607,7 @@ export function SessionLifecycleRoomBridge({
       }
     };
     const read = (): void => {
-      const value = agent?.attributes?.["rta.media_mode"];
+      const value = agent?.attributes?.[RTA_MEDIA_MODE_ATTR];
       deliver(value === "video" ? "avatar" : value === "voice" ? "voice" : null);
     };
     const changed = (_attributes: Record<string, string>, participant: Participant): void => {

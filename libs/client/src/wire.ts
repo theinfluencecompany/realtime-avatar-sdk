@@ -424,6 +424,8 @@ export const liveKitSessionGrantSchema = z
 
 export const RTA_LIFECYCLE_TOPIC = "rta.lifecycle";
 
+/** The agent's delivered media, `video` or `voice` (including a voice-floor fallback). */
+export const RTA_MEDIA_MODE_ATTR = "rta.media_mode";
 export const RTA_TURN_INSTRUCTIONS_ATTR = "rta.turn_instructions";
 export const RTA_CLOSING_TURN_ATTR = "rta.closing_turn";
 export const RTA_TURN_ID_ATTR = "rta.turn_id";

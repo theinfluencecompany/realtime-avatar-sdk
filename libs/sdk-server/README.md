@@ -36,22 +36,31 @@ That is the whole server half. The client joins with the payload and renders her
 
 ## React Native compatibility
 
-The next release requires **LiveKit React Native 3** for `/react-native`; it does not claim
-compatibility with LiveKit React Native 2. Install the tested group together:
+`/react-native` requires **LiveKit React Native 3** and accepts either WebRTC stack it ships on.
+Peer ranges: `@livekit/react-native` `^3.0.0`, `@livekit/react-native-webrtc` `^144.2.0 || ^150.2.0`,
+`livekit-client` `^2.22.3`. The SDK's tests run on this exact group:
+
+```bash
+npm install --save-exact @livekit/react-native@3.2.0 @livekit/react-native-webrtc@150.2.0 livekit-client@2.26.2 @livekit/components-react@2.9.26
+```
+
+The previous group, which the tests ran on from 0.24.0 through 0.41.0, is still accepted for
+binaries already built on it:
 
 ```bash
 npm install --save-exact @livekit/react-native@3.0.0 @livekit/react-native-webrtc@144.2.0 livekit-client@2.22.3 @livekit/components-react@2.9.21
 ```
 
-`@livekit/components-react@2.9.21` retains `@livekit/components-core@0.12.13`; both satisfy the
-native 3.0.0 peer contracts. Keep a single resolved components-react instance: the native room
-provides its context and the SDK's shared hooks consume that same context. SDK checks use React
-19.2.7 and React Native 0.81.5. The web binding also uses client 2.22.3; no components upgrade or
-stream-handling patch is required for this tuple. Peer ranges allow compatible updates, but only
-this exact tuple has been checked here. Client 2.22.3 introduces `machina@7.0.1`, whose Node
-engine is `>=22.22`; use Node 22.22 or newer for client/native tooling (verified on 22.23.1).
-This does not change the dependency-free server entry's Node floor. Node 20 tooling is not
-verified for the new LiveKit group.
+Do not mix them: `@livekit/react-native` 3.1 and later require WebRTC 150, and 3.0 requires 144.
+WebRTC 150 renames its Android native package from `com.oney.WebRTCModule` to
+`io.livekit.reactnative.webrtc`; the SDK names neither, but an app with its own native code,
+ProGuard/R8 keep rules or a config plugin that names the old package must update them.
+`@livekit/components-react@2.9.26` resolves `@livekit/components-core@0.12.17`. Keep a single resolved
+components-react instance: the native room provides its context and the SDK's shared hooks consume
+that same context. SDK checks use React 19.2.7 and React Native 0.81.5, and the web binding uses
+the same client. Client 2.22.3 and later bring `machina@7.0.1`, whose Node engine is `>=22.22`; use
+Node 22.22 or newer for client/native tooling. This does not change the dependency-free server
+entry's Node floor.
 
 Call the SDK's re-exported `registerGlobals()` once at app startup, before creating rooms. RN3
 configures iOS audio natively by default; do not reintroduce the deprecated JavaScript audio
@@ -62,19 +71,48 @@ lifecycle; the hook is not a shared audio-session lease. Camera publication stil
 server grant's permission and the caller's opt-in. Room callbacks/options continue to use LiveKit's
 public types and implementation; no separate connection state machine is introduced.
 
+**The room connects on the commit its grant mounts it.** LiveKit's room component adopts a room in
+one commit and connects it in the next, after the whole in-room tree has rendered and run its
+effects. `RealtimeAvatarLiveKitRoom` (web and native) instead builds one room per grant with the SDK's
+room options, or adopts the `room` you pass, and starts `connect` itself; LiveKit's own connect then
+joins that attempt. Unmount, or a new grant, disconnects it. If the signal connects before LiveKit's
+component is listening, the room still publishes your `audio`/`video` once.
+
+**With `connect={false}` and a grant, the room prepares the grant's connection** with
+`prepareConnection(url, token)` on that same room. On LiveKit Cloud this picks and pins the region the
+later `connect` dials, which only works on the room instance that connects. The first grant of a
+session starts connecting immediately, so there it is not called: `connect` fetches the region
+settings itself, and a prepare racing it cannot pin anything. Before any grant exists, the SDK warms
+only the LiveKit host, without a token (there is none yet).
+
+**On Android, the microphone is published after her first video frame.** Android's
+react-native-webrtc runs every WebRTC operation on one native thread, so a microphone capture and
+publish started at join queues ahead of the avatar video's subscription answer and its first frame.
+`RealtimeAvatarLiveKitRoom` holds the microphone until her video receiver reports a frame, the agent
+declares a voice call, or 12 seconds pass, whichever is first, and never holds it again for that
+grant. Meanwhile `microphone.status` reads `pending`. Pass `microphoneAfterVideo={false}` for a voice
+call or to publish at join; an explicit unmute during the hold publishes at once. iOS does not hold.
+
+**On WebRTC 150 the room keeps SCTP snap on.** `@livekit/react-native` 3.1 and later enable it by
+default in the `RTCPeerConnection` constructor, but livekit-client re-applies its configuration when
+the join answers, and react-native-webrtc rebuilds that configuration without the flag. The room
+therefore joins with `connectOptions.rtcConfig.enableSctpSnap: true` unless you set it; WebRTC 144
+ignores the key.
+
 **On iOS, the room also clears an input mute an earlier call left on the app.** A server-closed room
 can leave iOS 26's per-app input mute set, so later calls publish an unmuted track of silence. Each
 time the room's own microphone goes live, `RealtimeAvatarLiveKitRoom` round-trips the audio engine's
 mute once so the engine writes "unmuted" itself (iOS with the Voice Processing mute mode only; never
 on Android). A room you compose yourself needs `useClearStaleInputMute(room)` inside it.
 
-**This is a native build upgrade, not an OTA-only change.** Rebuild iOS and Android binaries with
-RN3/WebRTC 144.2.0 before shipping JavaScript that requires them. Retain the previous SDK group for
-installed binaries that still use RN2, and isolate their OTA runtime/channel appropriately.
+**Moving between the two WebRTC stacks is a native build upgrade, not an OTA-only change.** Rebuild
+the iOS and Android binaries before shipping JavaScript that requires the new group, and keep each
+installed binary's OTA runtime/channel on the group it was built with.
 
 The packaged-entry regression suite mounts the built `/react-native` adapter with the installed
 RN3 room and audio implementations, real React/LiveKit hooks, and shared contexts. It checks room
-props, microphone/camera policy, callbacks, start/stop intent, redial, and listener cleanup. It mocks
+props, microphone/camera policy, callbacks, start/stop intent, redial, listener cleanup, the connect
+on the grant's commit, the Android microphone hold and the SCTP snap connect option. It mocks
 native module calls, network connection and media capture; it does **not** prove native binary
 linking, `registerGlobals`, RTCView rendering, permissions, Bluetooth/speaker routing, interruption
 recovery, asynchronous OS audio teardown, or overlapping-room ownership. Test these on iOS and

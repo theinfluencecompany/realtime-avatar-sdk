@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test, type TestContext } from "node:test";
+import { runInThisContext } from "node:vm";
+import { createElement, useEffect, type ComponentType, type ReactNode } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { build } from "esbuild";
+import type { RealtimeAvatarLiveKitRoomProps } from "../src/react/index.ts";
+
+// The web room bridge from source, over the INSTALLED @livekit/components-react LiveKitRoom and
+// livekit-client: the commit ordering these tests pin is the installed useLiveKitRoom's. Only the
+// Room's network methods are stubbed.
+Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
+const require = createRequire(import.meta.url);
+const livekit: typeof import("livekit-client") = require("livekit-client");
+const { Room, RoomEvent } = livekit;
+type LiveKitRoomInstance = InstanceType<typeof Room>;
+
+const bundle = await build({
+  entryPoints: [new URL("../src/react/livekit.ts", import.meta.url).pathname],
+  bundle: true, write: false, platform: "node", format: "cjs", packages: "external",
+});
+const module: { exports: { RealtimeAvatarLiveKitRoom?: ComponentType<RealtimeAvatarLiveKitRoomProps> } } = { exports: {} };
+// This realm, not a new context: arguments built inside the bridge must compare deep-equal here.
+const load: unknown = runInThisContext(`(function (module, exports, require) {${bundle.outputFiles[0].text}\n})`);
+assert.ok(typeof load === "function");
+load(module, module.exports, require);
+const Bridge = module.exports.RealtimeAvatarLiveKitRoom;
+assert.ok(Bridge);
+
+const grant = (id = "web-test"): NonNullable<RealtimeAvatarLiveKitRoomProps["grant"]> => ({
+  status: "ready", session_id: id, room_name: id, livekit_url: "wss://test.invalid",
+  participant_token: `token-${id}`, participant_identity: "user", max_session_seconds: 600,
+  idle_timeout_seconds: 120, join_timeout_seconds: 75, reservation_expires_at: "2026-10-10T00:00:00Z",
+  stt_mode: "server", room_created: true, dispatch_created: true,
+});
+
+function controlledRoom(t: TestContext) {
+  const room = new Room();
+  const connect = t.mock.method(room, "connect", async () => {});
+  const prepare = t.mock.method(room, "prepareConnection", async () => {});
+  const disconnect = t.mock.method(room, "disconnect", async () => {});
+  const microphone = t.mock.method(room.localParticipant, "setMicrophoneEnabled", async () => undefined);
+  t.mock.method(room.localParticipant, "setCameraEnabled", async () => undefined);
+  t.mock.method(room.localParticipant, "setScreenShareEnabled", async () => undefined);
+  return { room, connect, prepare, disconnect, microphone };
+}
+
+async function mount(props: Partial<RealtimeAvatarLiveKitRoomProps> & { room: LiveKitRoomInstance; children?: ReactNode }) {
+  const element = (next: typeof props) =>
+    createElement(Bridge!, { grant: grant(), renderRoomAudio: false, playoutDelaySeconds: false, ...next });
+  let renderer: ReactTestRenderer | undefined;
+  await act(async () => { renderer = create(element(props)); });
+  const mounted = renderer!;
+  return {
+    update: async (next: typeof props) => act(async () => { mounted.update(element(next)); }),
+    unmount: async () => act(async () => { mounted.unmount(); }),
+  };
+}
+
+test("web room starts connecting on the grant's commit, before the in-room tree's first effect", async (t) => {
+  const f = controlledRoom(t);
+  let connectsAtFirstEffect: number | undefined;
+  function InRoom() {
+    useEffect(() => { connectsAtFirstEffect ??= f.connect.mock.callCount(); }, []);
+    return null;
+  }
+  const mounted = await mount({ room: f.room, connectOptions: { autoSubscribe: true }, children: createElement(InRoom) });
+  assert.equal(connectsAtFirstEffect, 1, "the room was still unconnected when the in-room tree ran its effects");
+  assert.deepEqual(f.connect.mock.calls[0].arguments, ["wss://test.invalid", "token-web-test", { autoSubscribe: true }]);
+  // A connect on the room is the whole intent; preparing is for a held connect only.
+  assert.equal(f.prepare.mock.callCount(), 0);
+  await mounted.unmount();
+  assert.ok(f.disconnect.mock.callCount() >= 1, "the grant's room outlived its segment");
+});
+
+test("web room publishes the microphone once when the signal connects before LiveKitRoom listens", async (t) => {
+  const f = controlledRoom(t);
+  let first = true;
+  f.connect.mock.mockImplementation(async () => {
+    // A signal connect fast enough to land inside the segment's own connect, before the room
+    // component has adopted the room and registered its SignalConnected listener.
+    if (first) f.room.emit(RoomEvent.SignalConnected);
+    first = false;
+  });
+  const mounted = await mount({ room: f.room });
+  assert.deepEqual(f.microphone.mock.calls.map((call) => call.arguments), [[true, undefined]]);
+  await mounted.unmount();
+});
+
+test("web room with a held connect prepares the grant's region on the room that later connects", async (t) => {
+  const f = controlledRoom(t);
+  const mounted = await mount({ room: f.room, connect: false });
+  assert.deepEqual(f.prepare.mock.calls.map((call) => call.arguments), [["wss://test.invalid", "token-web-test"]]);
+  assert.equal(f.connect.mock.callCount(), 0);
+  await mounted.update({ room: f.room, connect: true });
+  assert.equal(f.connect.mock.calls[0]?.this, f.room);
+  assert.equal(f.prepare.mock.callCount(), 1, "a connect must not be raced by a second prepare");
+  await mounted.unmount();
+});
+
+test("web room builds one room per grant with the receiver defaults", async () => {
+  const { useRoomContext }: typeof import("@livekit/components-react") = require("@livekit/components-react");
+  const seen: LiveKitRoomInstance[] = [];
+  function InRoom() {
+    seen.push(useRoomContext());
+    return null;
+  }
+  // No transport stub: in Node livekit-client refuses to connect (no WebRTC), which the segment
+  // swallows and LiveKitRoom reports to its absent onError.
+  const element = (id: string) => createElement(Bridge, {
+    grant: grant(id), renderRoomAudio: false, playoutDelaySeconds: false, children: createElement(InRoom),
+  });
+  let renderer: ReactTestRenderer | undefined;
+  await act(async () => { renderer = create(element("first")); });
+  await act(async () => { renderer!.update(element("first")); });
+  await act(async () => { renderer!.update(element("second")); });
+  const rooms = [...new Set(seen)];
+  assert.equal(rooms.length, 2, "a re-render or a new grant did not map to exactly one room each");
+  for (const room of rooms) {
+    assert.equal(room.options.adaptiveStream, false);
+    assert.equal(room.options.dynacast, true);
+  }
+  await act(async () => { renderer!.unmount(); });
+});
+
+test("installed livekit-client: a connect on a connecting room joins the attempt in flight", async () => {
+  // The segment's early connect relies on this: the room component's own connect, one commit
+  // later, must share the attempt rather than abort and restart it. Pinned against the installed
+  // client so a LiveKit bump that changes it fails here.
+  const scope: { RTCPeerConnection?: unknown } = globalThis;
+  const previous = Object.getOwnPropertyDescriptor(scope, "RTCPeerConnection");
+  scope.RTCPeerConnection = class { addTransceiver() {} };
+  try {
+    const room = new Room();
+    let attempts = 0;
+    let finish: (() => void) | undefined;
+    Reflect.set(room, "attemptConnection", () => {
+      attempts += 1;
+      return new Promise<void>((resolve) => { finish = resolve; });
+    });
+    const first = room.connect("wss://test.invalid", "token");
+    const second = room.connect("wss://test.invalid", "token");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(attempts, 1, "the second connect started its own attempt");
+    finish?.();
+    await Promise.all([first, second]);
+  } finally {
+    if (previous) Object.defineProperty(scope, "RTCPeerConnection", previous);
+    else delete scope.RTCPeerConnection;
+  }
+});
