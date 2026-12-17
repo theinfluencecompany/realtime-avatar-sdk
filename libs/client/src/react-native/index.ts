@@ -20,19 +20,56 @@
 
 // Native platform bootstrap + audio-session control, re-exported so an app
 // never takes a second, drifting dependency on @livekit/react-native for the
-// pieces this SDK's flows require.
-export { AudioSession, registerGlobals } from "@livekit/react-native";
+// pieces this SDK's flows require. `registerGlobals` is wrapped to be idempotent,
+// preserve host `URL`/`URLSearchParams`, and enable Hermes `offerWithJoin` by default.
+export { AudioSession } from "@livekit/react-native";
+export {
+  ensureOfferWithJoinSupport,
+  registerGlobals,
+  type NativeRegisterGlobalsOptions,
+} from "./globals";
 export { useAvatarCamera } from "../react/use-avatar-camera";
 export { VideoTrack, type VideoTrackProps } from "@livekit/react-native";
 
-// The native room bridge + audio-session hook (twins of the web ./react ones), and the iOS
-// stale input-mute clear the bridge runs, for apps that compose their own room.
+// The native room bridge + audio-session hook + subscribe-only prejoin helper (twins of
+// the web ./react ones), and the iOS stale input-mute clear the bridge runs, for apps
+// that compose their own room.
 export {
   RealtimeAvatarLiveKitRoom,
+  createPrejoinRoom,
   useClearStaleInputMute,
   useRealtimeAvatarAudioSession,
+  type CreatePrejoinRoomOptions,
+  type PrejoinRoomGrant,
+  type PrejoinRoomHandle,
   type RealtimeAvatarLiveKitRoomProps,
 } from "./room";
+
+// First-class native video binding + decoded-frame receiver fallback (with automatic
+// AppState background pause and publication-bound polling stop).
+export {
+  DEFAULT_NATIVE_RECEIVER_POLL_MS,
+  DEFAULT_RECEIVER_STATS_TIMEOUT_MS,
+  collectRoomVideoReceivers,
+  parseInboundVideoStats,
+  readReceiverStatsOnce,
+  resolveNativeFrameStability,
+  selectBestVideoReceiver,
+  shouldPollFallbackReceivers,
+  useNativeAvatarVideoBinding,
+  useNativeReceiverVideoTrack,
+  type InboundVideoEvidence,
+  type NativeAvatarVideoBinding,
+  type NativeAvatarVideoBindingResult,
+  type NativeShownTrack,
+  type NativeVideoBindingOrigin,
+  type NativeVideoReceiverCandidate,
+  type NativeVideoReceiverObservation,
+  type RoomVideoReceiver,
+  type UseNativeAvatarVideoBindingOptions,
+  type UseNativeReceiverVideoTrackOptions,
+} from "./video-binding";
+export type { FirstFrameInfo, FirstFrameObservation } from "../react/first-frame";
 
 // The native avatar video surface (twin of the web ./react one; the idle clip
 // is app-injected via renderIdleVideo — see the module doc).

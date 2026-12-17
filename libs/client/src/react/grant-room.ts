@@ -23,9 +23,16 @@
 // registers in that second commit, and a signal connect that lands before then would
 // otherwise publish nothing — a call that connects and never hears the user.
 // ---------------------------------------------------------------------------
-import { createElement, useEffect, useRef } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { ConnectionState, Room, RoomEvent, type RoomConnectOptions, type RoomOptions } from "livekit-client";
+import {
+  ConnectionState,
+  Room,
+  RoomEvent,
+  type Participant,
+  type RoomConnectOptions,
+  type RoomOptions,
+} from "livekit-client";
 import type { LiveKitRoomProps } from "@livekit/components-react";
 import type { LiveKitSessionGrant } from "../livekit-grant";
 
@@ -132,24 +139,70 @@ export function useGrantRoom(input: {
   return segmentRef.current;
 }
 
-type InitialPublication = Pick<LiveKitRoomProps, "audio" | "video" | "screen" | "onError">;
+/**
+ * Whether `room.localParticipant` is currently permitted to publish media.
+ *
+ * Returns `true` for ordinary rooms (`permissions` undefined or `canPublish !== false`).
+ * For a subscribe-only prejoined room (`permissions.canPublish === false`), returns `false`
+ * until `RoomEvent.ParticipantPermissionsChanged` grants `canPublish: true` — letting the
+ * room mount and render incoming remote audio/video immediately at t=0 without waiting on
+ * `canPublish` or triggering a permission-denied publish error.
+ */
+export function usePublishPermissionReady(room: Room): boolean {
+  const [canPublish, setCanPublish] = useState<boolean>(
+    () => room.localParticipant.permissions?.canPublish !== false,
+  );
+  useEffect(() => {
+    const sync = (): void => {
+      setCanPublish(room.localParticipant.permissions?.canPublish !== false);
+    };
+    sync();
+    const onPermissions = (_previous: unknown, participant: Participant): void => {
+      if (participant === room.localParticipant) sync();
+    };
+    room
+      .on(RoomEvent.ParticipantPermissionsChanged, onPermissions)
+      .on(RoomEvent.Connected, sync);
+    return () => {
+      room
+        .off(RoomEvent.ParticipantPermissionsChanged, onPermissions)
+        .off(RoomEvent.Connected, sync);
+    };
+  }, [room]);
+  return canPublish;
+}
+
+type InitialPublication = Pick<LiveKitRoomProps, "audio" | "video" | "screen" | "onError"> & {
+  /** Whether local publishing is currently permitted (false while a subscribe-only prejoin upgrades). */
+  canPublish?: boolean;
+};
 
 /**
- * Publish what the room component would have published at `SignalConnected`, when the signal
- * connected before the component listened. Render it as the FIRST child inside the room
- * component: it mounts in the commit that adopts the room, and its effect runs before the
- * component's own effects in that same synchronous flush. So either the signal already connected
- * (this publishes) or the component's listener is in place before any network event can run (the
- * component publishes). Exactly one of the two acts, on the same arguments. Its mount is also how
- * the segment learns the component adopted the room, and so owns disconnecting it.
+ * Publish what the room component would have published at `SignalConnected`, when:
+ *  - the signal connected before the component listened, OR
+ *  - an already-connected subscribe-only prejoined room later receives `canPublish: true`.
+ *
+ * Render it as the FIRST child inside the room component: it mounts in the commit that adopts
+ * the room, and its effect runs before the component's own effects in that same synchronous flush.
+ * So either the signal already connected (this publishes) or the component's listener is in place
+ * before any network event can run (the component publishes). Exactly one of the two acts, on the
+ * same arguments. Its mount is also how the segment learns the component adopted the room, and so
+ * owns disconnecting it.
  */
 export function CatchUpInitialPublication(props: InitialPublication & { segment: GrantRoom }): null {
   const latest = useRef(props);
   latest.current = props;
+  const publishedRef = useRef(false);
+  const canPublish = props.canPublish ?? true;
   useEffect(() => {
+    latest.current.segment.adopted();
+  }, []);
+  useEffect(() => {
+    if (publishedRef.current || !canPublish) return;
     const { segment, audio, video, screen, onError } = latest.current;
-    segment.adopted();
-    if (!segment.signalConnected()) return;
+    const ready = segment.signalConnected() || segment.room.state === ConnectionState.Connected;
+    if (!ready) return;
+    publishedRef.current = true;
     const participant = segment.room.localParticipant;
     Promise.all([
       participant.setMicrophoneEnabled(!!audio, typeof audio !== "boolean" ? audio : undefined),
@@ -158,7 +211,7 @@ export function CatchUpInitialPublication(props: InitialPublication & { segment:
     ]).catch((error: unknown) => {
       onError?.(error instanceof Error ? error : new Error(String(error)));
     });
-  }, []);
+  }, [canPublish, props.segment]);
   return null;
 }
 

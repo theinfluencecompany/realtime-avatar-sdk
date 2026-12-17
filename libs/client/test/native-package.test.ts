@@ -46,12 +46,19 @@ const hooks = registerHooks({
           isRecording: () => true,
           getMuteMode: () => AudioEngineMuteMode.VoiceProcessing,
           setMicrophoneMuted: async (muted) => channel('rta-sdk-native-package-test').publish(\`mute:\${muted}\`),
-        };`,
+        };
+        export class MediaStream {
+          constructor(tracks = []) { this._tracks = tracks; }
+          toURL() { return 'stream://test'; }
+          release() {}
+        }
+        export function RTCView() { return null; }`,
     };
     if (url === "fixture:react-native") return {
       format: "module", shortCircuit: true,
       source: `import { channel } from 'node:diagnostics_channel';
         export const Platform = (globalThis.rtaTestPlatform ??= { OS: 'ios', select: (options) => options.ios ?? options.default });
+        export const AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) };
         export const StyleSheet = { create: (styles) => styles, absoluteFillObject: {} };
         export const Animated = {}, Image = 'Image', View = 'View', Text = 'Text';
         export const NativeModules = { LivekitReactNativeModule: {
@@ -494,4 +501,49 @@ test("android leaves the app's microphone publication alone at release, even one
     assert.deepEqual(microphoneWrites(f), [false], "releasing the hold unmuted the app's microphone publication");
     await mounted.unmount();
   });
+});
+
+test("packaged native room attaches a subscribe-only prejoined room immediately and publishes mic once canPublish arrives", async (t) => {
+  const f = controlledRoom(t);
+  Object.defineProperty(f.room, "name", { value: grant.room_name, configurable: true });
+  f.room.state = ConnectionState.Connected;
+  Reflect.set(f.room.localParticipant, "permissions", { canSubscribe: true, canPublish: false });
+
+  let mountedRoom: Room | undefined;
+  function Viewer() {
+    mountedRoom = sdk.useRoomContext();
+    return null;
+  }
+  const mounted = await mount({ grant, room: f.room, children: createElement(Viewer) });
+  assert.equal(mountedRoom, f.room);
+  assert.equal(f.microphone.mock.callCount(), 0, "must not publish microphone while canPublish is false");
+
+  await act(async () => {
+    Reflect.set(f.room.localParticipant, "permissions", { canSubscribe: true, canPublish: true });
+    f.room.emit(
+      RoomEvent.ParticipantPermissionsChanged,
+      { canSubscribe: true, canPublish: false } as never,
+      f.room.localParticipant,
+    );
+  });
+  assert.deepEqual(microphoneWrites(f), [true]);
+  await mounted.unmount();
+});
+
+test("packaged native entry exposes first-class video binding, globals, and prejoin helpers", () => {
+  for (const name of [
+    "registerGlobals",
+    "ensureOfferWithJoinSupport",
+    "createPrejoinRoom",
+    "useNativeAvatarVideoBinding",
+    "useNativeReceiverVideoTrack",
+    "collectRoomVideoReceivers",
+    "parseInboundVideoStats",
+    "readReceiverStatsOnce",
+    "selectBestVideoReceiver",
+    "shouldPollFallbackReceivers",
+    "resolveNativeFrameStability",
+  ] as const) {
+    assert.equal(typeof sdk[name], "function", `missing export ${name} on realtime-avatar/react-native`);
+  }
 });

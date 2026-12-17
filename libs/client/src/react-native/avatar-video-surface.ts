@@ -33,6 +33,7 @@ import {
   useVoiceAssistant,
 } from "@livekit/components-react";
 import { VideoTrack } from "@livekit/react-native";
+import { RTCView } from "@livekit/react-native-webrtc";
 import { ConnectionState } from "livekit-client";
 import { createElement, useEffect, useRef } from "react";
 import type { ReactElement, ReactNode } from "react";
@@ -46,9 +47,11 @@ import {
   useLiveTrackProducing,
   type AvatarVideoFit,
 } from "../react/avatar-video-surface";
+import type { FirstFrameInfo } from "../react/first-frame";
 import { useAvatarPlayoutDelay } from "../react/livekit";
 import { useAvatarAdaptivePlayoutDelay } from "../react/use-adaptive-playout";
 import { useAvatarQualityGovernor } from "../react/use-quality-governor";
+import { useNativeAvatarVideoBinding } from "./video-binding";
 
 // Android's <VideoTrack> renders an RTCView backed by a SurfaceView — a separate
 // hardware layer, NOT a normal view in the RN tree. Two SurfaceView facts break the
@@ -153,6 +156,11 @@ export type AvatarVideoSurfaceProps = {
    * no way to keep anything in sync with the voice it just un-buffered.
    */
   onPlayoutDelayChange?: (seconds: number) => void;
+  /**
+   * Fires once per bound native track when the first decoded video dimensions arrive
+   * on `RTCView`. Unified with the web surface's `onFirstFrameRendered` callback.
+   */
+  onFirstFrameRendered?: (info: FirstFrameInfo) => void;
   /** Test id for the box. */
   testID?: string;
 };
@@ -180,10 +188,18 @@ export function AvatarVideoSurface(props: AvatarVideoSurfaceProps): ReactElement
     debug = false,
     adaptivePlayout = false,
     onPlayoutDelayChange,
+    onFirstFrameRendered,
     testID,
   } = props;
 
-  const { videoTrack, audioTrack } = useVoiceAssistant();
+  const { audioTrack } = useVoiceAssistant();
+  const {
+    binding,
+    streamURL,
+    videoTrack,
+    producing: bindingProducing,
+    onDimensionsChange,
+  } = useNativeAvatarVideoBinding({ onFirstFrameRendered });
   // The native de-jitter cushion, same as web: equal playout delay on both
   // tracks keeps lips locked. Where the native receiver lacks the hint the SDK
   // warns and moves on — calling it is always safe.
@@ -204,12 +220,15 @@ export function AvatarVideoSurface(props: AvatarVideoSurfaceProps): ReactElement
   }, [playoutDelaySeconds]);
   const connectionState = useConnectionState();
   const connected = connectionState === ConnectionState.Connected;
-  // Android needs the coarse subscribed-and-not-ended gate (see
-  // isNativeLiveTrackSubscribed); iOS/default keeps the strict web predicate.
-  const trackProducing = useLiveTrackProducing(
-    videoTrack,
-    IS_ANDROID ? isNativeLiveTrackSubscribed : undefined,
-  );
+  // Both iOS and Android remote react-native-webrtc tracks require the coarse
+  // subscribed-and-not-ended gate (browser-shaped muted/enabled flags can stay
+  // false on physical iOS devices while frames decode). Once `RTCView` reports
+  // non-zero dimensions for `(room, track)`, `bindingProducing` stays locked true
+  // across stream/metadata handoffs on that same native track.
+  const publicationProducing = useLiveTrackProducing(videoTrack, isNativeLiveTrackSubscribed);
+  const receiverFallbackProducing =
+    binding?.origin === "receiver" && binding.track.readyState !== "ended";
+  const trackProducing = bindingProducing || publicationProducing || receiverFallbackProducing;
   useAvatarQualityGovernor({ enabled: adaptiveQuality });
 
   // No rVFC on native → no frame-flow stall gate; producing + connected is the
@@ -265,16 +284,26 @@ export function AvatarVideoSurface(props: AvatarVideoSurfaceProps): ReactElement
         )
       : null;
 
-  const liveVideo = isTrackReference(videoTrack)
-    ? createElement(VideoTrack, {
-        trackRef: videoTrack,
+  const liveVideo = streamURL
+    ? createElement(RTCView, {
+        streamURL,
         objectFit: fit,
         style: StyleSheet.absoluteFillObject,
+        onDimensionsChange: ({ nativeEvent }) => {
+          onDimensionsChange(nativeEvent.width, nativeEvent.height);
+        },
         // Remote avatar video is the background layer on Android (below the window);
         // the floor is hidden while it shows so it isn't occluded. Ignored on iOS.
         ...(IS_ANDROID ? { zOrder: ANDROID_REMOTE_ZORDER } : {}),
       })
-    : null;
+    : isTrackReference(videoTrack)
+      ? createElement(VideoTrack, {
+          trackRef: videoTrack,
+          objectFit: fit,
+          style: StyleSheet.absoluteFillObject,
+          ...(IS_ANDROID ? { zOrder: ANDROID_REMOTE_ZORDER } : {}),
+        })
+      : null;
 
   // iOS: the live layer stays MOUNTED at opacity 0 between turns (same as web) so
   // the next turn's first frame appears under a fade, not a mount hitch. Android:

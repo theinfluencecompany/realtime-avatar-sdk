@@ -28,7 +28,7 @@ import {
   DEFAULT_AVATAR_PLAYOUT_DELAY_SECONDS,
 } from "../../../browser/src/playout-delay";
 import { cameraPublishOptions } from "../camera";
-import { catchUpInitialPublication, useGrantRoom } from "./grant-room";
+import { catchUpInitialPublication, useGrantRoom, usePublishPermissionReady } from "./grant-room";
 import { RealtimeAvatarCapacityError } from "../errors";
 import type { AvatarSessionClient, RealtimeAvatarRequestOptions } from "../session-client";
 import { recordRequestedMediaMode, type LiveKitSessionGrant, type LiveKitSessionRequest } from "../livekit-grant";
@@ -841,8 +841,12 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
   // publishes local video. Spreading `options` last still lets an adopter override both.
   const roomOptions = { adaptiveStream: false, dynacast: true, ...options };
   const segment = useGrantRoom({ grant, connect: shouldConnect, room: passedRoom, options: roomOptions, connectOptions });
+  const canPublish = usePublishPermissionReady(segment.room);
   const publishAudio = audio ?? publishesMicrophoneByDefault(grant);
   const publishVideo = cameraPublishOptions(grant, video);
+  const effectiveAudio = canPublish ? publishAudio : false;
+  const effectiveVideo = canPublish ? publishVideo : false;
+  const effectiveScreen = canPublish ? roomProps.screen : false;
   return createElement(
     LiveKitRoom,
     {
@@ -852,11 +856,16 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
       serverUrl: grant?.livekit_url,
       token: grant?.participant_token,
       connect: shouldConnect,
-      audio: publishAudio,
-      video: publishVideo,
+      audio: effectiveAudio,
+      video: effectiveVideo,
+      screen: effectiveScreen,
     },
     catchUpInitialPublication(segment, {
-      audio: publishAudio, video: publishVideo, screen: roomProps.screen, onError: roomProps.onError,
+      audio: publishAudio,
+      video: publishVideo,
+      screen: roomProps.screen,
+      canPublish,
+      onError: roomProps.onError,
     }),
     createElement(Fragment, null, cushion, children, roomAudio),
   );

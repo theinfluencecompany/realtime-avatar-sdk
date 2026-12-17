@@ -35,6 +35,7 @@ import { useAvatarQualityGovernor, type FreezeReadingFn } from "./use-quality-go
 import { DEFAULT_GOVERNOR_CONFIG, type QualityCap } from "./quality-governor";
 import type { NetworkQualityStatus } from "./network-quality";
 import { FrameRecovery, StallEscalation, firstFrameWaitFreezeMs } from "./frame-recovery";
+import type { FirstFrameInfo, FirstFrameObservation } from "./first-frame";
 // The escalated hold is part of this surface's contract (see `frameStallMs`), so it is
 // re-exported from here beside DEFAULT_AVATAR_FRAME_STALL_MS.
 export { DEFAULT_AVATAR_UNSTABLE_STALL_MS } from "./frame-recovery";
@@ -69,6 +70,12 @@ export type AvatarVideoSurfaceProps = {
   idleVideoUrl: string | null;
   /** Reports presented-layer changes, not the agent's requested speaking state. */
   onLiveVisibilityChange?: (visible: boolean) => void;
+  /**
+   * Fires once per track when the first decoded/presented video frame lands, driven
+   * directly by `TrackEvent.ElementAttached` + `requestVideoFrameCallback` / `loadeddata`
+   * (zero polling lag). Unified with the React Native surface's callback signature.
+   */
+  onFirstFrameRendered?: (info: FirstFrameInfo) => void;
   /**
    * The avatar's PORTRAIT (its face) — the DEEPEST floor, rendered behind the idle
    * clip and the live video whenever provided. It paints IMMEDIATELY on connect
@@ -255,6 +262,8 @@ export function AvatarVideoSurface(props: AvatarVideoSurfaceProps): ReactElement
 
   const visibilityCallback = useRef(props.onLiveVisibilityChange);
   visibilityCallback.current = props.onLiveVisibilityChange;
+  const firstFrameCallback = useRef(props.onFirstFrameRendered);
+  firstFrameCallback.current = props.onFirstFrameRendered;
   const { videoTrack, audioTrack } = useVoiceAssistant();
   // Apply the native de-jitter cushion to BOTH avatar tracks (equal delay keeps
   // them lip-locked). This is the only runtime call site — it re-applies
@@ -301,6 +310,7 @@ export function AvatarVideoSurface(props: AvatarVideoSurfaceProps): ReactElement
     trackProducing,
     videoTrack?.publication?.track,
     frameStallMs,
+    firstFrameCallback,
   );
   // Referentially STABLE across renders (memoized on the only field the surface
   // overrides). The adapter keys its effect on config IDENTITY and re-inits the
@@ -738,11 +748,28 @@ type LiveFrameFlow = {
  * for every network or decoder stall, so MediaStreamTrack liveness alone can leave
  * the last decoded frame visible forever.
  */
+type ElementAttachedSource = {
+  on: (event: TrackEvent.ElementAttached, listener: (element: unknown) => void) => unknown;
+  off: (event: TrackEvent.ElementAttached, listener: (element: unknown) => void) => unknown;
+};
+
+function isElementAttachedSource(value: unknown): value is ElementAttachedSource {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "on" in value &&
+    typeof value.on === "function" &&
+    "off" in value &&
+    typeof value.off === "function"
+  );
+}
+
 function useLiveFrameFlow(
   wrapRef: { current: HTMLDivElement | null },
   trackProducing: boolean,
   trackIdentity: unknown,
   stallAfterMs: number,
+  onFirstFrameRenderedRef?: { current: ((info: FirstFrameInfo) => void) | undefined },
 ): LiveFrameFlow {
   const boundedStallMs = normalizeFrameStallMs(stallAfterMs);
   // Keep recovery evidence across mute/unmute on the SAME track: a network mute
@@ -796,7 +823,7 @@ function useLiveFrameFlow(
     let callbackGeneration = 0;
     let lastCurrentTime = -1;
 
-    const markFrame = (): void => {
+    const markFrame = (observation: FirstFrameObservation = "video_frame_callback"): void => {
       const previous = sampleRef.current;
       const now = Date.now();
       // A frame callback and the polling fallback can observe the same frame.
@@ -834,7 +861,14 @@ function useLiveFrameFlow(
         resumePending: false,
         lastSizeKey: sizeKey,
       };
-      if (firstFrame) setSeenFrame(true);
+      if (firstFrame) {
+        setSeenFrame(true);
+        onFirstFrameRenderedRef?.current?.({
+          observation,
+          width: video?.videoWidth ?? 0,
+          height: video?.videoHeight ?? 0,
+        });
+      }
       // The recovery's own gap detector must agree with the watchdog's threshold, or a
       // gap the watchdog holds through would still force a recovery dwell here.
       recovery.stallAfterMs = escalation.thresholdMs(now);
@@ -845,7 +879,12 @@ function useLiveFrameFlow(
       }
     };
 
+    let boundLoadedListener: (() => void) | null = null;
     const cancelFrameCallback = (): void => {
+      if (video && boundLoadedListener) {
+        video.removeEventListener("loadeddata", boundLoadedListener);
+        boundLoadedListener = null;
+      }
       if (video && frameCallbackId !== null && video.cancelVideoFrameCallback) {
         video.cancelVideoFrameCallback(frameCallbackId);
       }
@@ -853,21 +892,51 @@ function useLiveFrameFlow(
     };
 
     const bind = (next: HTMLVideoElement | null): void => {
+      if (next === video) return;
       cancelFrameCallback();
       callbackGeneration += 1;
       video = next;
       lastCurrentTime = next?.currentTime ?? -1;
-      if (!next?.requestVideoFrameCallback) return;
+      if (!next) return;
       const generation = callbackGeneration;
+      // Zero-poll first-frame readiness: if a frame is already decoded on attach, or arrives
+      // via `loadeddata` while the live layer is still opacity:0 (where Chromium can throttle
+      // rVFC), reveal immediately without waiting for the stall-watchdog interval.
+      if (!sampleRef.current.seenFrame) {
+        if (next.srcObject && next.videoWidth > 0 && next.readyState >= 2) {
+          markFrame("already_decoded");
+        } else {
+          const onLoaded = (): void => {
+            if (generation !== callbackGeneration || !video || sampleRef.current.seenFrame) return;
+            if (video.videoWidth > 0 && video.readyState >= 2) markFrame("loaded_data");
+          };
+          boundLoadedListener = onLoaded;
+          next.addEventListener("loadeddata", onLoaded);
+        }
+      }
+      if (!next.requestVideoFrameCallback) return;
       const onFrame: VideoFrameRequestCallback = () => {
         if (generation !== callbackGeneration || !video) return;
-        markFrame();
+        markFrame("video_frame_callback");
         frameCallbackId = video.requestVideoFrameCallback(onFrame);
       };
       frameCallbackId = next.requestVideoFrameCallback(onFrame);
     };
 
     const stopObserving = observeVideoElement(wrap, bind);
+    // Also listen directly to LiveKit's `TrackEvent.ElementAttached` so binding does not wait
+    // for a DOM mutation tick when the track attaches to a `<video>` inside this wrapper.
+    const onElementAttached = (element: unknown): void => {
+      if (
+        typeof HTMLVideoElement === "function" &&
+        element instanceof HTMLVideoElement &&
+        wrap.contains(element)
+      ) {
+        bind(element);
+      }
+    };
+    const attachableTrack = isElementAttachedSource(trackIdentity) ? trackIdentity : null;
+    attachableTrack?.on(TrackEvent.ElementAttached, onElementAttached);
     const inhibitUntilFreshFrame = (): void => {
       sampleRef.current.resumePending = true;
       sampleRef.current.maxGapMs = 0;
@@ -919,6 +988,7 @@ function useLiveFrameFlow(
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pageshow", onPageShow);
+      attachableTrack?.off(TrackEvent.ElementAttached, onElementAttached);
       stopObserving();
       cancelFrameCallback();
     };

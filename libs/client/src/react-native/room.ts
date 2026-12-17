@@ -23,6 +23,7 @@ import { useMaybeRoomContext } from "@livekit/components-react";
 import { AudioSession, LiveKitRoom, type LiveKitRoomProps } from "@livekit/react-native";
 import { AudioDeviceModule, AudioEngineMuteMode } from "@livekit/react-native-webrtc";
 import {
+  ConnectionState,
   RoomEvent,
   Track,
   type LocalTrackPublication,
@@ -37,8 +38,15 @@ import type { ReactElement, ReactNode } from "react";
 import { Platform } from "react-native";
 import { requestedMediaMode, type LiveKitSessionGrant } from "../livekit-grant";
 import { cameraPublishOptions } from "../camera";
-import { catchUpInitialPublication, useGrantRoom } from "../react/grant-room";
+import { catchUpInitialPublication, useGrantRoom, usePublishPermissionReady } from "../react/grant-room";
+import {
+  createPrejoinRoom as createBasePrejoinRoom,
+  type CreatePrejoinRoomOptions,
+  type PrejoinRoomGrant,
+  type PrejoinRoomHandle,
+} from "../react/prejoin";
 import { RTA_MEDIA_MODE_ATTR } from "../wire";
+import { tryEnsureNativeGlobals } from "./globals";
 
 export type RealtimeAvatarLiveKitRoomProps = Omit<
   LiveKitRoomProps,
@@ -189,6 +197,11 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
     ...roomProps
   } = props;
   const shouldConnect = Boolean(grant && connect);
+  // Ensure React Native WebRTC globals (with URL/URLSearchParams preservation and
+  // Hermes offerWithJoin support) are registered before any SDK-managed Room
+  // is constructed or connected, so early calls or prejoin never crash on missing
+  // `RTCPeerConnection`. Idempotent and a no-op if already registered.
+  if (shouldConnect || !passedRoom) tryEnsureNativeGlobals();
   useRealtimeAvatarAudioSession(manageAudioSession && shouldConnect);
   // Same hard defaults as the web bridge, for the same reasons (docs/
   // the video-layering design doc): adaptiveStream selects layers by rendered
@@ -199,6 +212,7 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
   const roomOptions = { adaptiveStream: false, dynacast: true, ...options };
   const connectOptions = nativeConnectOptions(callerConnectOptions);
   const segment = useGrantRoom({ grant, connect: shouldConnect, room: passedRoom, options: roomOptions, connectOptions });
+  const canPublish = usePublishPermissionReady(segment.room);
   const publishAudio = audio ?? (grant?.stt_mode === "server");
   const publishVideo = cameraPublishOptions(grant, video);
   const microphoneHeld = useMicrophoneAfterVideo(
@@ -226,20 +240,24 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
   useEffect(() => {
     const released = heldRef.current && !microphoneHeld;
     heldRef.current = microphoneHeld;
-    // Released after the signal connected: neither the room component nor the catch-up will
+    // Released after the signal connected (or on an already-connected prejoined room once
+    // publish permissions arrive): neither the room component nor the catch-up will
     // publish again, so the release does. Before it, the component publishes the real `audio`.
     // A microphone the app published is the app's, muted or not: one published during the hold,
     // or any publication the room holds now (published before the hold listened). A publish still
     // in flight has no public trace: livekit-client keeps `pendingPublishing` internal.
     const wanted = publishAudioRef.current;
     const local = segment.room.localParticipant;
-    if (!released || !wanted || !segment.signalConnected() || appOwnsMicrophoneRef.current) return;
+    const roomReady = segment.signalConnected() || segment.room.state === ConnectionState.Connected;
+    if (!released || !wanted || !canPublish || !roomReady || appOwnsMicrophoneRef.current) return;
     if (local.getTrackPublication(Track.Source.Microphone)) return;
     local
       .setMicrophoneEnabled(true, typeof wanted === "boolean" ? undefined : wanted)
       .catch((error: unknown) => onErrorRef.current?.(error instanceof Error ? error : new Error(String(error))));
-  }, [microphoneHeld, segment]);
-  const initialAudio = microphoneHeld ? false : publishAudio;
+  }, [microphoneHeld, canPublish, segment]);
+  const initialAudio = microphoneHeld || !canPublish ? false : publishAudio;
+  const initialVideo = canPublish ? publishVideo : false;
+  const initialScreen = canPublish ? roomProps.screen : false;
   return createElement(
     LiveKitRoom,
     {
@@ -250,10 +268,15 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
       token: grant?.participant_token,
       connect: shouldConnect,
       audio: initialAudio,
-      video: publishVideo,
+      video: initialVideo,
+      screen: initialScreen,
     },
     catchUpInitialPublication(segment, {
-      audio: initialAudio, video: publishVideo, screen: roomProps.screen, onError: roomProps.onError,
+      audio: microphoneHeld ? false : publishAudio,
+      video: publishVideo,
+      screen: roomProps.screen,
+      canPublish,
+      onError: roomProps.onError,
     }),
     createElement(StaleInputMuteClearer, { key: "stale-input-mute" }),
     children,
@@ -275,6 +298,26 @@ export function nativeConnectOptions(options: RoomConnectOptions | undefined): R
   const rtcConfig: RTCConfiguration & { enableSctpSnap?: boolean } = { enableSctpSnap: true, ...options?.rtcConfig };
   return { ...options, rtcConfig };
 }
+
+/**
+ * React Native subscribe-only prejoin room handle with immediate attach semantics.
+ * Automatically ensures WebRTC globals are registered (preserving `URL`/`URLSearchParams`
+ * and installing Hermes `offerWithJoin` support) before creating/connecting a room, and
+ * applies native connect options (`enableSctpSnap: true`).
+ */
+export function createPrejoinRoom(options: CreatePrejoinRoomOptions = {}): PrejoinRoomHandle {
+  const callerBeforeConnect = options.beforeConnect;
+  return createBasePrejoinRoom({
+    ...options,
+    connectOptions: nativeConnectOptions({ autoSubscribe: true, ...options.connectOptions }),
+    beforeConnect: () => {
+      tryEnsureNativeGlobals();
+      callerBeforeConnect?.();
+    },
+  });
+}
+
+export type { CreatePrejoinRoomOptions, PrejoinRoomGrant, PrejoinRoomHandle };
 
 /**
  * The longest an Android call holds its microphone for her first video frame. It bounds the case

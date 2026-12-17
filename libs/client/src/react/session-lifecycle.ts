@@ -1593,13 +1593,23 @@ export function SessionLifecycleRoomBridge({
   mediaModeCallbackRef.current = onMediaModeChange;
   const mediaModeEnabled = onMediaModeChange !== undefined && lifecycle.grant !== null;
   const mediaModeSessionId = lifecycle.grant?.session_id;
+  const lastDeliveredMediaModeRef = useRef<"avatar" | "voice" | null | undefined>(undefined);
+  const updateMediaModeAgentRef = useRef<((agent: Participant | undefined) => void) | null>(null);
   useEffect(() => {
-    if (!mediaModeEnabled) return;
-    const agent = assistant.agent;
-    let previous: "avatar" | "voice" | null | undefined;
+    if (!mediaModeEnabled) {
+      lastDeliveredMediaModeRef.current = undefined;
+      return;
+    }
+    // Scope the delivered mode to the session binding (room + session_id), never to the
+    // transient `assistant.agent` reference. Once a session establishes `"avatar"` or `"voice"`,
+    // transient agent participant churn or missing attributes during reconnect must not flicker
+    // the reported mode back to `null` mid-call; only true binding retirement clears to `null`.
+    let currentAgent: Participant | undefined = assistant.agent;
+    let established = false;
     const deliver = (mode: "avatar" | "voice" | null): void => {
-      if (mode === previous) return;
-      previous = mode;
+      if (mode === lastDeliveredMediaModeRef.current) return;
+      lastDeliveredMediaModeRef.current = mode;
+      if (mode !== null) established = true;
       try {
         void Promise.resolve(mediaModeCallbackRef.current?.(mode)).catch(() => {});
       } catch {
@@ -1607,19 +1617,30 @@ export function SessionLifecycleRoomBridge({
       }
     };
     const read = (): void => {
-      const value = agent?.attributes?.[RTA_MEDIA_MODE_ATTR];
-      deliver(value === "video" ? "avatar" : value === "voice" ? "voice" : null);
+      const value = currentAgent?.attributes?.[RTA_MEDIA_MODE_ATTR];
+      const next = value === "video" ? "avatar" : value === "voice" ? "voice" : null;
+      if (next === null && established) return;
+      deliver(next);
     };
     const changed = (_attributes: Record<string, string>, participant: Participant): void => {
-      if (participant === agent) read();
+      if (participant === currentAgent) read();
+    };
+    updateMediaModeAgentRef.current = (nextAgent) => {
+      currentAgent = nextAgent;
+      read();
     };
     room.on(RoomEvent.ParticipantAttributesChanged, changed);
     read();
     return () => {
+      updateMediaModeAgentRef.current = null;
       room.off(RoomEvent.ParticipantAttributesChanged, changed);
       deliver(null);
     };
-  }, [room, assistant.agent, mediaModeEnabled, mediaModeSessionId]);
+  }, [room, mediaModeEnabled, mediaModeSessionId]);
+  useEffect(() => {
+    if (!mediaModeEnabled) return;
+    updateMediaModeAgentRef.current?.(assistant.agent);
+  }, [assistant.agent, mediaModeEnabled, mediaModeSessionId, room]);
   const { send } = useChat();
   const agentPresent = Boolean(assistant.agent);
   const assistantState = assistant.state;
