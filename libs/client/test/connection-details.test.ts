@@ -378,6 +378,44 @@ test("missing tracks do not imply voice and replaced sessions retire their mode"
   f.dispose();
 });
 
+test("established actual mode never flickers to null on transient agent churn within one session", () => {
+  const f = fixture({});
+  const modes: unknown[] = [];
+  f.controlled.mediaModeCallback = (mode) => { modes.push(mode); };
+  const agent = f.controlled.assistant.agent;
+  agent.attributes = { "rta.media_mode": "voice" };
+  f.render();
+  assert.deepEqual(modes, ["voice"]);
+
+  // Agent transiently disappears (e.g., reconnect / participant churn): must NOT flicker null.
+  f.controlled.assistant.agent = undefined as unknown as typeof agent;
+  f.render();
+  assert.deepEqual(modes, ["voice"]);
+
+  // Agent returns as a fresh object before attributes sync: still must NOT flicker null.
+  const replacementAgent: typeof agent = { identity: "bound-agent", connectionQuality: ConnectionQuality.Good };
+  f.controlled.assistant.agent = replacementAgent;
+  f.render();
+  assert.deepEqual(modes, ["voice"]);
+
+  // Same mode re-announced on replacement agent: deduplicated, no bounce.
+  replacementAgent.attributes = { "rta.media_mode": "voice" };
+  f.controlled.room.emit(RoomEvent.ParticipantAttributesChanged, {}, replacementAgent);
+  assert.deepEqual(modes, ["voice"]);
+
+  // Explicit mode change on replacement agent still delivers.
+  replacementAgent.attributes = { "rta.media_mode": "video" };
+  f.controlled.room.emit(RoomEvent.ParticipantAttributesChanged, {}, replacementAgent);
+  assert.deepEqual(modes, ["voice", "avatar"]);
+
+  // Rotating to a new session retires the previous binding cleanly with null.
+  f.controlled.lifecycle.grant = { session_id: "second", room_name: "first-room" };
+  f.controlled.assistant.agent = { identity: "bound-agent", connectionQuality: ConnectionQuality.Good };
+  f.render();
+  assert.deepEqual(modes, ["voice", "avatar", null]);
+  f.dispose();
+});
+
 test("connection history mounts and uploads with a native window lacking DOM event methods", () => {
   const f = fixture({});
   f.controlled.lifecycle.grant = { session_id: "first", connection_history: historyGrant };

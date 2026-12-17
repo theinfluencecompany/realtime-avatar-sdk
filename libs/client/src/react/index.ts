@@ -58,6 +58,21 @@ export {
   type SurfaceLayers,
 } from "./avatar-video-surface";
 export {
+  observeTrackFirstFrame,
+  observeVideoElementFirstFrame,
+  useAvatarFirstFrame,
+  type AttachableVideoTrack,
+  type FirstFrameInfo,
+  type FirstFrameObservation,
+  type ObservableVideoElement,
+} from "./first-frame";
+export {
+  createPrejoinRoom,
+  type CreatePrejoinRoomOptions,
+  type PrejoinRoomGrant,
+  type PrejoinRoomHandle,
+} from "./prejoin";
+export {
   DEFAULT_IDLE_SECONDS,
   DEFAULT_IDLE_WARN_LEAD_SECONDS,
   DEFAULT_TURN_TIMEOUT_SECONDS,
