@@ -34,7 +34,7 @@ const bundle = await build({
       : path === "./use-realtime-session"
         ? "export const useRealtimeSession = () => globalThis.fixture.session;"
         : path === "./session-lifecycle"
-          ? "export const SessionLifecycleRoomBridge = () => null;"
+          ? "export const SessionLifecycleRoomBridge = () => null; export const useSessionLifecycleRoomBridge = () => null;"
           : path === "./livekit"
             ? "export const RealtimeAvatarLiveKitRoom = () => null;"
             : "export const AvatarVideoSurface = () => null;" }));

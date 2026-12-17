@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { createElement, Fragment, useEffect, type ComponentType, type ReactNode } from "react";
+import { createElement, useEffect, type ComponentType } from "react";
 import { act, create } from "react-test-renderer";
 import { build } from "esbuild";
 import type { RealtimeAvatarLiveKitRoomProps } from "../src/react/index.ts";
@@ -14,9 +14,9 @@ for (const platform of ["react/livekit", "react-native/room"]) {
   test(`${platform}: a replacement grant unmounts the old room and its observers`, async () => {
     const mounts: string[] = [];
     const leaves: string[] = [];
-    function Room({ token, children }: { token: string; children?: ReactNode }) {
+    function Observer({ token }: { token: string }) {
       useEffect(() => { mounts.push(token); return () => { leaves.push(token); }; }, []);
-      return createElement(Fragment, null, children);
+      return null;
     }
     const bundle = await build({
       entryPoints: [new URL(`../src/${platform}.ts`, import.meta.url).pathname],
@@ -25,9 +25,8 @@ for (const platform of ["react/livekit", "react-native/room"]) {
     const module: { exports: { RealtimeAvatarLiveKitRoom?: ComponentType<RealtimeAvatarLiveKitRoomProps> } } = { exports: {} };
     runInNewContext(bundle.outputFiles[0].text, {
       module, exports: module.exports, setTimeout, clearTimeout,
-      require: (name: string) => name === "@livekit/components-react" || name === "@livekit/react-native"
-        ? { ...require("@livekit/components-react"), LiveKitRoom: Room,
-          AudioSession: { startAudioSession() {}, stopAudioSession() {} } }
+      require: (name: string) => name === "@livekit/react-native"
+        ? { AudioSession: { startAudioSession() {}, stopAudioSession() {} }, registerGlobals() {} }
         : name === "react-native" ? { Platform: { OS: "android" } }
         : name === "@livekit/react-native-webrtc" ? { AudioDeviceModule: {}, AudioEngineMuteMode: {} }
         : require(name),
@@ -40,7 +39,11 @@ for (const platform of ["react/livekit", "react-native/room"]) {
       idle_timeout_seconds: 120, join_timeout_seconds: 75, reservation_expires_at: "2026-10-10T00:00:00Z",
       stt_mode: "server", room_created: true, dispatch_created: true,
     });
-    const render = (id: string) => createElement(Wrapper, { grant: grant(id), renderRoomAudio: false, playoutDelaySeconds: false });
+    const render = (id: string) => createElement(
+      Wrapper,
+      { grant: grant(id), connect: false, renderRoomAudio: false, playoutDelaySeconds: false },
+      createElement(Observer, { token: id }),
+    );
     let renderer: ReturnType<typeof create>;
     await act(async () => { renderer = create(render("first")); });
     await act(async () => renderer.update(render("first")));

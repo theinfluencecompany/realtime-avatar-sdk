@@ -16,9 +16,18 @@
  * additive. Reach for it when you genuinely need to own the room.
  */
 import { createElement, Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { attachCorrelatedAudio } from "../../../browser/src/correlated-audio.ts";
 import { AvatarVideoSurface, type AvatarVideoFit } from "./avatar-video-surface";
 import { RealtimeAvatarLiveKitRoom } from "./livekit";
-import { SessionLifecycleRoomBridge, type SessionLifecycleRoomBridgeProps } from "./session-lifecycle";
+import {
+  useSessionLifecycleRoomBridge,
+  type SessionLifecycleRoomBridgeProps,
+} from "./session-lifecycle";
+
+/** Web room bridge with browser-only correlated audio wired automatically. */
+export function SessionLifecycleRoomBridge(props: SessionLifecycleRoomBridgeProps): null {
+  return useSessionLifecycleRoomBridge(props, attachCorrelatedAudio);
+}
 import { useRealtimeSession, type RealtimeSessionApi, type VoiceError } from "./use-realtime-session";
 import type { CallAudioPlayback, CallMicrophone, CallMicrophoneProblem } from "./call-media";
 import type { AvatarSessionClient } from "../session-client";

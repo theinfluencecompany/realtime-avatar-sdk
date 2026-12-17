@@ -1,18 +1,9 @@
 import {
-  AudioTrack,
-  ConnectionState,
-  ConnectionStateToast,
-  LiveKitRoom,
   RoomAudioRenderer,
-  StartAudio,
-  TrackToggle,
-  VideoTrack,
   useChat,
   useConnectionState,
   useLocalParticipant,
   useRoomContext,
-  useStartAudio,
-  useTrackToggle,
   useTranscriptions,
   useVoiceAssistant,
   type LiveKitRoomProps,
@@ -28,7 +19,7 @@ import {
   DEFAULT_AVATAR_PLAYOUT_DELAY_SECONDS,
 } from "../../../browser/src/playout-delay";
 import { cameraPublishOptions } from "../camera";
-import { catchUpInitialPublication, useGrantRoom, usePublishPermissionReady } from "./grant-room";
+import { GrantRoomProvider, useOwnedRoom, usePublishPermissionReady } from "./grant-room";
 import { RealtimeAvatarCapacityError } from "../errors";
 import type { AvatarSessionClient, RealtimeAvatarRequestOptions } from "../session-client";
 import { recordRequestedMediaMode, type LiveKitSessionGrant, type LiveKitSessionRequest } from "../livekit-grant";
@@ -51,25 +42,10 @@ export type { RemoteTrack, RemoteAudioTrack, RemoteVideoTrack } from "livekit-cl
 export { DisconnectReason, Track };
 
 export {
-  AudioTrack,
-  ConnectionState,
-  ConnectionStateToast,
-  LiveKitRoom,
-  RoomAudioRenderer,
-  // Native LiveKit primitives for the canonical voice-call wiring: StartAudio
-  // unblocks remote audio playback under the browser autoplay policy (replaces a
-  // hand-rolled room.startAudio() retry), and TrackToggle/useTrackToggle is the
-  // single source of truth for publishing + muting the local mic (replaces a
-  // hand-rolled setMicrophoneEnabled effect that raced on reconnect).
-  StartAudio,
-  TrackToggle,
-  VideoTrack,
   useChat,
   useConnectionState,
   useLocalParticipant,
   useRoomContext,
-  useStartAudio,
-  useTrackToggle,
   useTranscriptions,
   useVoiceAssistant,
 };
@@ -812,13 +788,22 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
     connect = true,
     audio,
     video = false,
+    screen,
     options,
     renderRoomAudio = true,
     playoutDelaySeconds = DEFAULT_AVATAR_PLAYOUT_DELAY_SECONDS,
     children,
     room: passedRoom,
     connectOptions,
-    ...roomProps
+    onConnected,
+    onDisconnected,
+    onError,
+    onMediaDeviceFailure,
+    onEncryptionError,
+    simulateParticipants,
+    featureFlags,
+    className,
+    ...htmlProps
   } = props;
   const shouldConnect = Boolean(grant && connect);
   const roomAudio = renderRoomAudio ? createElement(RoomAudioRenderer, { key: "room-audio" }) : null;
@@ -840,34 +825,35 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
   // this subscriber-only avatar video and avoids wasting layers if an adopter also
   // publishes local video. Spreading `options` last still lets an adopter override both.
   const roomOptions = { adaptiveStream: false, dynacast: true, ...options };
-  const segment = useGrantRoom({ grant, connect: shouldConnect, room: passedRoom, options: roomOptions, connectOptions });
-  const canPublish = usePublishPermissionReady(segment.room);
+  const room = useOwnedRoom(passedRoom, roomOptions);
+  const canPublish = usePublishPermissionReady(room);
   const publishAudio = audio ?? publishesMicrophoneByDefault(grant);
   const publishVideo = cameraPublishOptions(grant, video);
-  const effectiveAudio = canPublish ? publishAudio : false;
-  const effectiveVideo = canPublish ? publishVideo : false;
-  const effectiveScreen = canPublish ? roomProps.screen : false;
-  return createElement(
-    LiveKitRoom,
+  const provider = createElement(
+    GrantRoomProvider,
     {
-      ...roomProps,
-      room: segment.room,
-      connectOptions,
-      serverUrl: grant?.livekit_url,
-      token: grant?.participant_token,
+      room,
+      grant,
       connect: shouldConnect,
-      audio: effectiveAudio,
-      video: effectiveVideo,
-      screen: effectiveScreen,
-    },
-    catchUpInitialPublication(segment, {
+      connectOptions,
       audio: publishAudio,
       video: publishVideo,
-      screen: roomProps.screen,
+      screen,
       canPublish,
-      onError: roomProps.onError,
-    }),
+      onConnected,
+      onDisconnected,
+      onError,
+      onMediaDeviceFailure,
+      onEncryptionError,
+      simulateParticipants,
+      featureFlags,
+    },
     createElement(Fragment, null, cushion, children, roomAudio),
+  );
+  return createElement(
+    "div",
+    { ...htmlProps, className: className ? `lk-room-container ${className}` : "lk-room-container" },
+    provider,
   );
 }
 

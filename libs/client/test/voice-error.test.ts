@@ -338,7 +338,7 @@ const bundle = await build({
       : path === "./use-realtime-session"
         ? "export const useRealtimeSession = (input) => { globalThis.fixture.input = input; return globalThis.fixture.session; };"
         : path === "./session-lifecycle"
-          ? "export const SessionLifecycleRoomBridge = () => null;"
+          ? "export const SessionLifecycleRoomBridge = () => null; export const useSessionLifecycleRoomBridge = () => null;"
           : path === "./livekit"
             ? "export const RealtimeAvatarLiveKitRoom = () => null;"
             : "export const AvatarVideoSurface = () => null;" }));

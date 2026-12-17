@@ -8,6 +8,7 @@ export { useCharacterTools, type CharacterToolsState } from "./use-character-too
 export { useAvatarCamera } from "./use-avatar-camera";
 export {
   AvatarCall,
+  SessionLifecycleRoomBridge,
   useAvatarCall,
   type AvatarCallAudio,
   type AvatarCallEndReason,
@@ -53,19 +54,12 @@ export {
   DEFAULT_AVATAR_UNSTABLE_STALL_MS,
   type AvatarVideoFit,
   type AvatarVideoSurfaceProps,
+  type FirstFrameInfo,
+  type FirstFrameObservation,
   type LivePlaybackKeeper,
   type PlayableVideoElement,
   type SurfaceLayers,
 } from "./avatar-video-surface";
-export {
-  observeTrackFirstFrame,
-  observeVideoElementFirstFrame,
-  useAvatarFirstFrame,
-  type AttachableVideoTrack,
-  type FirstFrameInfo,
-  type FirstFrameObservation,
-  type ObservableVideoElement,
-} from "./first-frame";
 export {
   createPrejoinRoom,
   type CreatePrejoinRoomOptions,
@@ -79,7 +73,6 @@ export {
   DEFAULT_READY_TIMEOUT_SECONDS,
   MAX_RECONNECT_ATTEMPTS,
   RECONNECT_BACKOFF_MS,
-  SessionLifecycleRoomBridge,
   type AvatarConnectionDetails,
   shouldReplayPendingTurn,
   useSessionLifecycle,

@@ -183,10 +183,16 @@ test("native room applies receiver defaults and allows explicit room-option over
   assert.ok(observed);
   assert.equal(observed.options.adaptiveStream, false);
   assert.equal(observed.options.dynacast, true);
+  assert.equal(observed.options.singlePeerConnection, false);
   await defaults.unmount();
-  const overridden = await mount({ grant: null, options: { adaptiveStream: true, dynacast: false }, children: createElement(Consumer) });
+  const overridden = await mount({
+    grant: null,
+    options: { adaptiveStream: true, dynacast: false, singlePeerConnection: true },
+    children: createElement(Consumer),
+  });
   assert.equal(observed.options.adaptiveStream, true);
   assert.equal(observed.options.dynacast, false);
+  assert.equal(observed.options.singlePeerConnection, true);
   await overridden.unmount();
 });
 
@@ -530,20 +536,8 @@ test("packaged native room attaches a subscribe-only prejoined room immediately 
   await mounted.unmount();
 });
 
-test("packaged native entry exposes first-class video binding, globals, and prejoin helpers", () => {
-  for (const name of [
-    "registerGlobals",
-    "ensureOfferWithJoinSupport",
-    "createPrejoinRoom",
-    "useNativeAvatarVideoBinding",
-    "useNativeReceiverVideoTrack",
-    "collectRoomVideoReceivers",
-    "parseInboundVideoStats",
-    "readReceiverStatsOnce",
-    "selectBestVideoReceiver",
-    "shouldPollFallbackReceivers",
-    "resolveNativeFrameStability",
-  ] as const) {
+test("packaged native entry exposes safe globals and prejoin helpers", () => {
+  for (const name of ["registerGlobals", "createPrejoinRoom"] as const) {
     assert.equal(typeof sdk[name], "function", `missing export ${name} on realtime-avatar/react-native`);
   }
 });

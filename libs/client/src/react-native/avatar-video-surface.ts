@@ -30,12 +30,13 @@
 import {
   isTrackReference,
   useConnectionState,
+  useMaybeRoomContext,
   useVoiceAssistant,
 } from "@livekit/components-react";
 import { VideoTrack } from "@livekit/react-native";
 import { RTCView } from "@livekit/react-native-webrtc";
 import { ConnectionState } from "livekit-client";
-import { createElement, useEffect, useRef } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import { Animated, Image, Platform, StyleSheet, Text, View } from "react-native";
 import type { ImageResizeMode, StyleProp, ViewStyle } from "react-native";
@@ -46,12 +47,11 @@ import {
   useDebouncedHide,
   useLiveTrackProducing,
   type AvatarVideoFit,
+  type FirstFrameInfo,
 } from "../react/avatar-video-surface";
-import type { FirstFrameInfo } from "../react/first-frame";
 import { useAvatarPlayoutDelay } from "../react/livekit";
 import { useAvatarAdaptivePlayoutDelay } from "../react/use-adaptive-playout";
 import { useAvatarQualityGovernor } from "../react/use-quality-governor";
-import { useNativeAvatarVideoBinding } from "./video-binding";
 
 // Android's <VideoTrack> renders an RTCView backed by a SurfaceView — a separate
 // hardware layer, NOT a normal view in the RN tree. Two SurfaceView facts break the
@@ -192,14 +192,8 @@ export function AvatarVideoSurface(props: AvatarVideoSurfaceProps): ReactElement
     testID,
   } = props;
 
-  const { audioTrack } = useVoiceAssistant();
-  const {
-    binding,
-    streamURL,
-    videoTrack,
-    producing: bindingProducing,
-    onDimensionsChange,
-  } = useNativeAvatarVideoBinding({ onFirstFrameRendered });
+  const room = useMaybeRoomContext();
+  const { videoTrack, audioTrack } = useVoiceAssistant();
   // The native de-jitter cushion, same as web: equal playout delay on both
   // tracks keeps lips locked. Where the native receiver lacks the hint the SDK
   // warns and moves on — calling it is always safe.
@@ -220,15 +214,36 @@ export function AvatarVideoSurface(props: AvatarVideoSurfaceProps): ReactElement
   }, [playoutDelaySeconds]);
   const connectionState = useConnectionState();
   const connected = connectionState === ConnectionState.Connected;
-  // Both iOS and Android remote react-native-webrtc tracks require the coarse
-  // subscribed-and-not-ended gate (browser-shaped muted/enabled flags can stay
-  // false on physical iOS devices while frames decode). Once `RTCView` reports
-  // non-zero dimensions for `(room, track)`, `bindingProducing` stays locked true
-  // across stream/metadata handoffs on that same native track.
+  // Both iOS and Android remote react-native-webrtc tracks use `isNativeLiveTrackSubscribed`
+  // plus a `(room, track)` stability latch so a stream/metadata handoff on the same native
+  // track never flickers back behind the poster.
+  const mediaTrack = videoTrack?.publication?.track?.mediaStreamTrack;
+  const shownRef = useRef<{ room: unknown; track: object } | null>(null);
+  const firstFrameRef = useRef(onFirstFrameRendered);
+  firstFrameRef.current = onFirstFrameRendered;
+  const [, setShownTick] = useState(0);
   const publicationProducing = useLiveTrackProducing(videoTrack, isNativeLiveTrackSubscribed);
-  const receiverFallbackProducing =
-    binding?.origin === "receiver" && binding.track.readyState !== "ended";
-  const trackProducing = bindingProducing || publicationProducing || receiverFallbackProducing;
+  if (!connected || !mediaTrack || mediaTrack.readyState === "ended") {
+    shownRef.current = null;
+  }
+  const trackProducing =
+    publicationProducing ||
+    (shownRef.current !== null && shownRef.current.room === room && shownRef.current.track === mediaTrack);
+  const onDimensionsChange = (width: number, height: number): void => {
+    if (width <= 0 || height <= 0 || !mediaTrack) return;
+    if (shownRef.current !== null && shownRef.current.room === room && shownRef.current.track === mediaTrack) return;
+    shownRef.current = { room, track: mediaTrack };
+    setShownTick((n) => n + 1);
+    firstFrameRef.current?.({ observation: "dimensions", width, height });
+  };
+  const rawStream: unknown = videoTrack?.publication?.track?.mediaStream;
+  const streamURL =
+    typeof rawStream === "object" &&
+    rawStream !== null &&
+    "toURL" in rawStream &&
+    typeof rawStream.toURL === "function"
+      ? String(Reflect.apply(rawStream.toURL, rawStream, []))
+      : undefined;
   useAvatarQualityGovernor({ enabled: adaptiveQuality });
 
   // No rVFC on native → no frame-flow stall gate; producing + connected is the
