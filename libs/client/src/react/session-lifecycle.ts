@@ -37,7 +37,11 @@ import {
 import { nextBehaviorSnapshot, type BehaviorSnapshot } from "./behavior-snapshot";
 import { createConnectionHistoryCollector } from "./connection-history";
 import { useCallMedia, type CallMediaSinks } from "./call-media";
-import { attachCorrelatedAudio, type CorrelatedAudioObserver, type CorrelatedAudioAttachment } from "../../../browser/src/correlated-audio.ts";
+import type {
+  AttachCorrelatedAudioOptions,
+  CorrelatedAudioAttachment,
+  CorrelatedAudioObserver,
+} from "../../../browser/src/correlated-audio.ts";
 import {
   createExternalPerformanceObserver,
   EXTERNAL_PERFORMANCE_KIND,
@@ -1522,12 +1526,24 @@ export type SessionLifecycleRoomBridgeProps = {
  *
  * Renders nothing. Mount it once inside RealtimeAvatarLiveKitRoom.
  */
-export function SessionLifecycleRoomBridge({
-  lifecycle,
-  onConnectionDetailsChange,
-  onMediaModeChange,
-  microphone,
-}: SessionLifecycleRoomBridgeProps): null {
+export type CorrelatedAudioAttacher = (
+  room: Room,
+  options: AttachCorrelatedAudioOptions,
+) => CorrelatedAudioAttachment;
+
+/**
+ * Shared room bridge implementation. Browser-only correlated audio attachment is injected by
+ * the web entry so `react-native` does not bundle Web Audio (`AudioContext`) code.
+ */
+export function useSessionLifecycleRoomBridge(
+  {
+    lifecycle,
+    onConnectionDetailsChange,
+    onMediaModeChange,
+    microphone,
+  }: SessionLifecycleRoomBridgeProps,
+  attachCorrelatedAudio?: CorrelatedAudioAttacher,
+): null {
   const {
     onConnectionStateChange,
     setAgentPresent,
@@ -1553,7 +1569,8 @@ export function SessionLifecycleRoomBridge({
   const correlatedRef = useRef<CorrelatedAudioAttachment | null>(null);
   const correlatedObserver = useRef(lifecycle.correlatedAudio);
   correlatedObserver.current = lifecycle.correlatedAudio;
-  const correlatedEnabled = lifecycle.correlatedAudio !== undefined;
+  const correlatedEnabled =
+    lifecycle.correlatedAudio !== undefined && attachCorrelatedAudio !== undefined;
   const correlatedSessionId = lifecycle.grant?.session_id;
   const startCorrelatedAudio = useCallback(async (): Promise<boolean> => {
     const player = correlatedRef.current;
@@ -1561,7 +1578,7 @@ export function SessionLifecycleRoomBridge({
     try { await player.startAudio(); return true; } catch { return false; }
   }, []);
   useEffect(() => {
-    if (!correlatedEnabled || !correlatedSessionId || !roomMatchesGrant || !assistant.agent) return;
+    if (!correlatedEnabled || !attachCorrelatedAudio || !correlatedSessionId || !roomMatchesGrant || !assistant.agent) return;
     const player = attachCorrelatedAudio(room, {
       sessionId: correlatedSessionId,
       agentIdentity: assistant.agent.identity,
@@ -1579,7 +1596,7 @@ export function SessionLifecycleRoomBridge({
       void player.dispose();
       setAudioPlayback?.("unknown");
     };
-  }, [room, assistant.agent, correlatedEnabled, correlatedSessionId, roomMatchesGrant, setAudioPlayback]);
+  }, [room, assistant.agent, attachCorrelatedAudio, correlatedEnabled, correlatedSessionId, roomMatchesGrant, setAudioPlayback]);
   useCallMedia(room, {
     setMicrophoneFacts,
     setAudioPlayback: correlatedEnabled ? undefined : setAudioPlayback,
@@ -1927,4 +1944,9 @@ export function SessionLifecycleRoomBridge({
   }, [videoLive, audioLive, setMedia]);
 
   return null;
+}
+
+/** Room lifecycle bridge (native/DOM-free; web entry wraps with browser correlated audio). */
+export function SessionLifecycleRoomBridge(props: SessionLifecycleRoomBridgeProps): null {
+  return useSessionLifecycleRoomBridge(props);
 }

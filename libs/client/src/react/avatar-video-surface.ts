@@ -35,10 +35,14 @@ import { useAvatarQualityGovernor, type FreezeReadingFn } from "./use-quality-go
 import { DEFAULT_GOVERNOR_CONFIG, type QualityCap } from "./quality-governor";
 import type { NetworkQualityStatus } from "./network-quality";
 import { FrameRecovery, StallEscalation, firstFrameWaitFreezeMs } from "./frame-recovery";
-import type { FirstFrameInfo, FirstFrameObservation } from "./first-frame";
 // The escalated hold is part of this surface's contract (see `frameStallMs`), so it is
 // re-exported from here beside DEFAULT_AVATAR_FRAME_STALL_MS.
 export { DEFAULT_AVATAR_UNSTABLE_STALL_MS } from "./frame-recovery";
+
+/** How the client observed that the first avatar video frame arrived. */
+export type FirstFrameObservation = "video_frame_callback" | "loaded_data" | "already_decoded" | "dimensions";
+/** Structured payload delivered to `onFirstFrameRendered` on both web and React Native. */
+export type FirstFrameInfo = Readonly<{ observation: FirstFrameObservation; width: number; height: number }>;
 
 /**
  * A network gap longer than this is no longer presented as a frozen live frame.

@@ -20,14 +20,10 @@
 
 // Native platform bootstrap + audio-session control, re-exported so an app
 // never takes a second, drifting dependency on @livekit/react-native for the
-// pieces this SDK's flows require. `registerGlobals` is wrapped to be idempotent,
-// preserve host `URL`/`URLSearchParams`, and enable Hermes `offerWithJoin` by default.
-export { AudioSession } from "@livekit/react-native";
-export {
-  ensureOfferWithJoinSupport,
-  registerGlobals,
-  type NativeRegisterGlobalsOptions,
-} from "./globals";
+// pieces this SDK's flows require. `registerGlobals` is wrapped to be idempotent
+// and preserve host `URL`/`URLSearchParams`.
+export { AudioSession, type RegisterGlobalsOptions } from "@livekit/react-native";
+export { registerGlobals } from "./globals";
 export { useAvatarCamera } from "../react/use-avatar-camera";
 export { VideoTrack, type VideoTrackProps } from "@livekit/react-native";
 
@@ -45,32 +41,6 @@ export {
   type RealtimeAvatarLiveKitRoomProps,
 } from "./room";
 
-// First-class native video binding + decoded-frame receiver fallback (with automatic
-// AppState background pause and publication-bound polling stop).
-export {
-  DEFAULT_NATIVE_RECEIVER_POLL_MS,
-  DEFAULT_RECEIVER_STATS_TIMEOUT_MS,
-  collectRoomVideoReceivers,
-  parseInboundVideoStats,
-  readReceiverStatsOnce,
-  resolveNativeFrameStability,
-  selectBestVideoReceiver,
-  shouldPollFallbackReceivers,
-  useNativeAvatarVideoBinding,
-  useNativeReceiverVideoTrack,
-  type InboundVideoEvidence,
-  type NativeAvatarVideoBinding,
-  type NativeAvatarVideoBindingResult,
-  type NativeShownTrack,
-  type NativeVideoBindingOrigin,
-  type NativeVideoReceiverCandidate,
-  type NativeVideoReceiverObservation,
-  type RoomVideoReceiver,
-  type UseNativeAvatarVideoBindingOptions,
-  type UseNativeReceiverVideoTrackOptions,
-} from "./video-binding";
-export type { FirstFrameInfo, FirstFrameObservation } from "../react/first-frame";
-
 // The native avatar video surface (twin of the web ./react one; the idle clip
 // is app-injected via renderIdleVideo — see the module doc).
 export {
@@ -84,6 +54,8 @@ export {
   isNativeLiveTrackSubscribed,
   useLiveTrackProducing,
   type AvatarVideoFit,
+  type FirstFrameInfo,
+  type FirstFrameObservation,
   type SurfaceLayers,
 } from "../react/avatar-video-surface";
 

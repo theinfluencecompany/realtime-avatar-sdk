@@ -26,8 +26,7 @@ const legacyBridge: SessionLifecycleRoomBridgeProps = {
 // native events. Existing lifecycle behavior is stubbed; no browser or network runs.
 const bundle = await build({
   stdin: {
-    contents: `import {SessionLifecycleRoomBridge} from './session-lifecycle';
-      import {useAvatarCall} from './avatar-call';
+    contents: `import {SessionLifecycleRoomBridge, useAvatarCall} from './avatar-call';
       export {SessionLifecycleRoomBridge as bridge};
       export const render = () => SessionLifecycleRoomBridge({lifecycle: globalThis.fixture.lifecycle,
         onConnectionDetailsChange: globalThis.fixture.callback, onMediaModeChange: globalThis.fixture.mediaModeCallback});

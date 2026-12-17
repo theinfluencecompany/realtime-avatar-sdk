@@ -20,7 +20,7 @@
 // (see clearStaleInputMute).
 // ---------------------------------------------------------------------------
 import { useMaybeRoomContext } from "@livekit/components-react";
-import { AudioSession, LiveKitRoom, type LiveKitRoomProps } from "@livekit/react-native";
+import { AudioSession, type LiveKitRoomProps } from "@livekit/react-native";
 import { AudioDeviceModule, AudioEngineMuteMode } from "@livekit/react-native-webrtc";
 import {
   ConnectionState,
@@ -38,7 +38,7 @@ import type { ReactElement, ReactNode } from "react";
 import { Platform } from "react-native";
 import { requestedMediaMode, type LiveKitSessionGrant } from "../livekit-grant";
 import { cameraPublishOptions } from "../camera";
-import { catchUpInitialPublication, useGrantRoom, usePublishPermissionReady } from "../react/grant-room";
+import { GrantRoomProvider, useOwnedRoom, usePublishPermissionReady } from "../react/grant-room";
 import {
   createPrejoinRoom as createBasePrejoinRoom,
   type CreatePrejoinRoomOptions,
@@ -197,26 +197,20 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
     ...roomProps
   } = props;
   const shouldConnect = Boolean(grant && connect);
-  // Ensure React Native WebRTC globals (with URL/URLSearchParams preservation and
-  // Hermes offerWithJoin support) are registered before any SDK-managed Room
-  // is constructed or connected, so early calls or prejoin never crash on missing
-  // `RTCPeerConnection`. Idempotent and a no-op if already registered.
   if (shouldConnect || !passedRoom) tryEnsureNativeGlobals();
   useRealtimeAvatarAudioSession(manageAudioSession && shouldConnect);
-  // Same hard defaults as the web bridge, for the same reasons (docs/
-  // the video-layering design doc): adaptiveStream selects layers by rendered
-  // element size/visibility — the wrong lever for a full-screen avatar whose
-  // congestion adaptation is owned by the SFU's BWE + the SDK's quality
-  // governor. dynacast is publisher-side and harmless here. `options` spreads
-  // last so an adopter can still override both.
-  const roomOptions = { adaptiveStream: false, dynacast: true, ...options };
+  // Default `singlePeerConnection: false` on React Native to avoid LiveKit V1's
+  // 3-preallocated-video-m-line bug, extra renegotiation RTT, and CompressionStream
+  // requirement. Spread `options` last so adopters can override any room option.
+  const roomOptions = { adaptiveStream: false, dynacast: true, singlePeerConnection: false, ...options };
   const connectOptions = nativeConnectOptions(callerConnectOptions);
-  const segment = useGrantRoom({ grant, connect: shouldConnect, room: passedRoom, options: roomOptions, connectOptions });
-  const canPublish = usePublishPermissionReady(segment.room);
+  const room = useOwnedRoom(passedRoom, roomOptions);
+  const signalConnectedRef = useRef(false);
+  const canPublish = usePublishPermissionReady(room);
   const publishAudio = audio ?? (grant?.stt_mode === "server");
   const publishVideo = cameraPublishOptions(grant, video);
   const microphoneHeld = useMicrophoneAfterVideo(
-    segment.room,
+    room,
     microphoneAfterVideo ?? (Platform.OS === "android" && requestedMediaMode(grant) !== "voice"),
     shouldConnect,
   );
@@ -227,11 +221,11 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
     const onPublished = (publication: LocalTrackPublication): void => {
       if (publication.source === Track.Source.Microphone) appOwnsMicrophoneRef.current = true;
     };
-    segment.room.on(RoomEvent.LocalTrackPublished, onPublished);
+    room.on(RoomEvent.LocalTrackPublished, onPublished);
     return () => {
-      segment.room.off(RoomEvent.LocalTrackPublished, onPublished);
+      room.off(RoomEvent.LocalTrackPublished, onPublished);
     };
-  }, [microphoneHeld, segment]);
+  }, [microphoneHeld, room]);
   const onErrorRef = useRef(roomProps.onError);
   onErrorRef.current = roomProps.onError;
   const publishAudioRef = useRef(publishAudio);
@@ -240,44 +234,28 @@ function GrantSegmentRoom(props: RealtimeAvatarLiveKitRoomProps): ReactElement {
   useEffect(() => {
     const released = heldRef.current && !microphoneHeld;
     heldRef.current = microphoneHeld;
-    // Released after the signal connected (or on an already-connected prejoined room once
-    // publish permissions arrive): neither the room component nor the catch-up will
-    // publish again, so the release does. Before it, the component publishes the real `audio`.
-    // A microphone the app published is the app's, muted or not: one published during the hold,
-    // or any publication the room holds now (published before the hold listened). A publish still
-    // in flight has no public trace: livekit-client keeps `pendingPublishing` internal.
     const wanted = publishAudioRef.current;
-    const local = segment.room.localParticipant;
-    const roomReady = segment.signalConnected() || segment.room.state === ConnectionState.Connected;
+    const local = room.localParticipant;
+    const roomReady = signalConnectedRef.current || room.state === ConnectionState.Connected;
     if (!released || !wanted || !canPublish || !roomReady || appOwnsMicrophoneRef.current) return;
     if (local.getTrackPublication(Track.Source.Microphone)) return;
     local
       .setMicrophoneEnabled(true, typeof wanted === "boolean" ? undefined : wanted)
       .catch((error: unknown) => onErrorRef.current?.(error instanceof Error ? error : new Error(String(error))));
-  }, [microphoneHeld, canPublish, segment]);
-  const initialAudio = microphoneHeld || !canPublish ? false : publishAudio;
-  const initialVideo = canPublish ? publishVideo : false;
-  const initialScreen = canPublish ? roomProps.screen : false;
+  }, [microphoneHeld, canPublish, room]);
   return createElement(
-    LiveKitRoom,
+    GrantRoomProvider,
     {
       ...roomProps,
-      room: segment.room,
-      connectOptions,
-      serverUrl: grant?.livekit_url,
-      token: grant?.participant_token,
+      room,
+      grant,
       connect: shouldConnect,
-      audio: initialAudio,
-      video: initialVideo,
-      screen: initialScreen,
-    },
-    catchUpInitialPublication(segment, {
+      connectOptions,
       audio: microphoneHeld ? false : publishAudio,
       video: publishVideo,
-      screen: roomProps.screen,
       canPublish,
-      onError: roomProps.onError,
-    }),
+      signalConnectedRef,
+    },
     createElement(StaleInputMuteClearer, { key: "stale-input-mute" }),
     children,
   );
@@ -309,6 +287,7 @@ export function createPrejoinRoom(options: CreatePrejoinRoomOptions = {}): Prejo
   const callerBeforeConnect = options.beforeConnect;
   return createBasePrejoinRoom({
     ...options,
+    roomOptions: { singlePeerConnection: false, ...options.roomOptions },
     connectOptions: nativeConnectOptions({ autoSubscribe: true, ...options.connectOptions }),
     beforeConnect: () => {
       tryEnsureNativeGlobals();
@@ -347,10 +326,15 @@ const FIRST_FRAME_POLL_MS = 500;
  * subscription), by the agent declaring a voice call (`rta.media_mode`), or by the timeout, whose
  * clock starts when the room starts connecting.
  */
-export function useMicrophoneAfterVideo(room: Room, hold: boolean, connecting: boolean): boolean {
+export function useMicrophoneAfterVideo(
+  room: Room,
+  hold: boolean,
+  connecting: boolean,
+  videoConfirmed = false,
+): boolean {
   const [released, setReleased] = useState(false);
   useEffect(() => {
-    if (!hold || !connecting || released) return;
+    if (!hold || !connecting || released || videoConfirmed) return;
     let done = false;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const watched = new Set<RemoteTrack>();
@@ -407,6 +391,6 @@ export function useMicrophoneAfterVideo(room: Room, hold: boolean, connecting: b
         .off(RoomEvent.ParticipantConnected, readMode)
         .off(RoomEvent.ParticipantAttributesChanged, onAttributes);
     };
-  }, [room, hold, connecting, released]);
-  return hold && !released;
+  }, [room, hold, connecting, released, videoConfirmed]);
+  return hold && !released && !videoConfirmed;
 }
