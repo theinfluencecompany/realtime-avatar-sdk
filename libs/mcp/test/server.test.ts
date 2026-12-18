@@ -9,11 +9,12 @@ import { createServer, MCP_VERSION, type CreateServerOptions } from "../src/serv
 
 const AVATARS = {
   data: [
-    // Callable: ready WITH a loop attached. The second one is the shape that used to be
-    // read as "image source, therefore broken" and is now simply an avatar whose loop is
-    // still rendering — ready, but not yet callable.
-    { id: "ava_video", displayName: "Rin", status: "ready", sourceKind: "video", idleVideoStatus: "ready", createdAt: "x" },
-    { id: "ava_image", displayName: "Still", status: "ready", sourceKind: "image", idleVideoStatus: "generating", createdAt: "x" },
+    // Callable: video avatar ready WITH a loop attached, and an Anima avatar with status 'ready'
+    // (no resting loop needed). The third one is a video avatar whose loop is still rendering —
+    // ready, but not yet callable.
+    { id: "ava_video", displayName: "Rin", renderer: "video", status: "ready", sourceKind: "video", idleVideoStatus: "ready", createdAt: "x" },
+    { id: "ava_anima", displayName: "Yinfeng", renderer: "anima", status: "ready", sourceKind: "image", idleVideoStatus: "none", createdAt: "x" },
+    { id: "ava_image", displayName: "Still", renderer: "video", status: "ready", sourceKind: "image", idleVideoStatus: "generating", createdAt: "x" },
   ],
 };
 
@@ -77,15 +78,13 @@ test("start_call REFUSES a live key even when writes are allowed", async () => {
   assert.equal(seen.urls.length, 0, "it must not have called the API at all");
 });
 
-test("list_avatars counts the ones that can actually take a call", async () => {
-  // The count still excludes an avatar with no loop attached, but the REASON changed: an
-  // image source used to render a black track, and now it is simply one whose loop has not
-  // finished rendering. Same arithmetic, opposite story — so the wording had to move too.
+test("list_avatars counts both ready video avatars with loops and ready Anima avatars", async () => {
   const { client } = await connect({});
   const out = say(await client.callTool({ name: "list_avatars", arguments: {} }));
-  assert.match(out, /ava_video/);
-  assert.match(out, /1 ready with a loop attached/);
-  assert.match(out, /generating/); // the un-callable one says WHY, not just that it is missing
+  assert.match(out, /ava_video\s+video/);
+  assert.match(out, /ava_anima\s+anima/);
+  assert.match(out, /3 avatar\(s\)\. 2 ready \(usable for a live call\)/);
+  assert.match(out, /generating/); // the un-callable video one says WHY, not just that it is missing
 });
 
 test("list_sessions reports seconds and never rounds up to a minute", async () => {

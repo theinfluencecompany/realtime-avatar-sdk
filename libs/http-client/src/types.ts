@@ -29,7 +29,7 @@
  */
 
 import type { z } from "zod";
-import type { avatarResponseSchema, createAnimaAvatarInputSchema } from "./generated/avatar.ts";
+import type { avatarResponseSchema, createAnimaAvatarInputSchema, explicitAvatarVoiceSchema } from "./generated/avatar.ts";
 import type { components, operations } from "./generated/openapi.ts";
 import type { toSessionsPage } from "./generated/usage-sessions.ts";
 import type { RecordingMode, RecordingArtifact } from "./generated/recording.ts";
@@ -268,6 +268,8 @@ export interface CallPolicy {
 type Grant = Wire["LiveKitSessionGrant"];
 
 export interface CallConnection {
+  /** Anima player descriptor when the avatar uses the `anima` renderer (`player_url`, optional `character_id`, `mouth`). */
+  anima?: Grant["anima"];
   /** Durable recording metadata. Retrieve a temporary playback URL separately after it is ready. */
   recording?: RecordingArtifact;
   recordingMode?: Grant["recording_mode"];
@@ -380,9 +382,83 @@ export type Asset = Pick<Wire["Asset"], "id" | "kind"> & {
   status: Wire["Asset"]["status"] | (string & {});
 };
 
+/**
+ * How an Anima character's body is rendered:
+ * - `"rig"`: full 2.5D layered rig (head + body).
+ * - `"video"`: stacked-alpha video body below the collar composited with the live 2.5D rig head.
+ */
+export const ANIMA_BODY_MODES = ["rig", "video"] as const;
+
+/** DERIVATION: SDK-owned Anima body presentation mode (`"rig"` vs `"video"`), persisted in `settings.anima.body` until promoted to a top-level contract field. */
+export type AnimaBodyMode = (typeof ANIMA_BODY_MODES)[number];
+
+/** The character renderer: platform-rendered video (`"video"`) or interactive 2.5D Anima (`"anima"`). */
+export type AvatarRenderer = Wire["Avatar"]["renderer"];
+
+/** DERIVATION: the explicit voice selector derives from the generated `explicitAvatarVoiceSchema` (OpenAPI's required-only union widens to `unknown` in `openapi-typescript`). */
+export type ExplicitAvatarVoice = z.input<typeof explicitAvatarVoiceSchema>;
+
+/**
+ * Anima character descriptor passed to `createAvatar({ renderer: "anima", ... })`.
+ * Either attach a hosted Anima player (`playerUrl`, optional `characterId`, optional `body`),
+ * or declare `body` (`"rig"` | `"video"`) ahead of attaching `playerUrl` via `updateAvatar`.
+ */
+export type AnimaCreateSpec =
+  | (NonNullable<Wire["CreateAvatarRequest"]["anima"]> & { body?: AnimaBodyMode })
+  | { playerUrl?: never; characterId?: never; body: AnimaBodyMode };
+
 /** DERIVATION: the generated creation schema curates an explicit voice for an Anima avatar (app-owned rig and rendering). */
 export type CreateAnimaAvatarInput = z.input<typeof createAnimaAvatarInputSchema>;
-/** DERIVATION: the complete generated platform response, validated by createAnimaAvatar. */
+
+/**
+ * DERIVATION: converges `createAvatar` across video (`renderer?: "video"`) and Anima (`renderer: "anima"`)
+ * while indexing the platform's `CreateAvatarRequest` fields and rejecting incompatible cross-renderer combinations.
+ */
+export type CreateVideoAvatarInput =
+  | {
+      displayName: Wire["CreateAvatarRequest"]["displayName"];
+      renderer?: Extract<Wire["Avatar"]["renderer"], "video">;
+      /** Public portrait image URL; the SDK registers a remote image asset before creating the avatar. */
+      imageUrl: string;
+      sourceKind?: never;
+      sourceAssetId?: never;
+      /** Art direction for the generated resting loop. */
+      motionPrompt?: Wire["CreateAvatarRequest"]["motionPrompt"];
+      voice?: unknown;
+      settings?: Record<string, unknown>;
+      metadata?: Record<string, unknown>;
+      anima?: never;
+    }
+  | {
+      displayName: Wire["CreateAvatarRequest"]["displayName"];
+      renderer?: Extract<Wire["Avatar"]["renderer"], "video">;
+      sourceKind: Wire["CreateAvatarRequest"]["sourceKind"];
+      sourceAssetId: NonNullable<Wire["CreateAvatarRequest"]["sourceAssetId"]>;
+      imageUrl?: never;
+      /** Art direction for the generated resting loop (image sources only). */
+      motionPrompt?: Wire["CreateAvatarRequest"]["motionPrompt"];
+      voice?: unknown;
+      settings?: Record<string, unknown>;
+      metadata?: Record<string, unknown>;
+      anima?: never;
+    };
+
+/**
+ * DERIVATION: extends `CreateAnimaAvatarInput` with the `"anima"` renderer discriminant and `AnimaCreateSpec`
+ * (including `body?: "rig" | "video"`) for the converged `createAvatar` entry point.
+ */
+export type CreateAnimaAvatarUnifiedInput = Omit<CreateAnimaAvatarInput, "anima"> & {
+  renderer: Extract<Wire["Avatar"]["renderer"], "anima">;
+  anima?: AnimaCreateSpec;
+};
+
+/**
+ * DERIVATION: transitive union of {@link CreateVideoAvatarInput} and {@link CreateAnimaAvatarUnifiedInput},
+ * giving callers one `createAvatar(...)` entry point for both video and Anima avatars.
+ */
+export type CreateAvatarInput = CreateVideoAvatarInput | CreateAnimaAvatarUnifiedInput;
+
+/** DERIVATION: the complete generated platform response, validated by createAvatar({ renderer: "anima" }) and createAnimaAvatar. */
 export type RegisteredAvatar = z.output<typeof avatarResponseSchema>;
 
 export type Avatar = Pick<

@@ -9,7 +9,7 @@ import {
   sleep,
   type PollOptions,
 } from "./retry.ts";
-import type { z } from "zod";
+import { z } from "zod";
 import { RealtimeAvatarError, RealtimeAvatarHttpError, isRequestId } from "./errors.ts";
 import { clipLibraryResponseSchema, clipLibraryUpdateSchema } from "./generated/clip-library-schema.ts";
 import { avatarResponseSchema, createAnimaAvatarInputSchema } from "./generated/avatar.ts";
@@ -25,41 +25,60 @@ import { speechStreamIterator, boundedSpeechErrorResponse } from "./speech-strea
 import { voiceWebhookToWire } from "./generated/voice-webhook.ts";
 import { externalLlmToWire } from "./generated/external-llm.ts";
 import { listUsageSessionsResponseSchema, toSessionsPage } from "./generated/usage-sessions.ts";
-import type {
-  Asset,
-  ListSessionsOptions,
-  UsageSession,
-  UsageSessionPage,
-  AssetKind,
-  Avatar,
-  CreateAnimaAvatarInput,
-  RegisteredAvatar,
-  AvatarSourceSwap,
-  AvatarUpdate,
-  CallMode,
-  CallPolicy,
-  ClipLibraryDeclaration,
-  ClipLibrary,
-  ClipLibraryUpdate,
-  LoopRedirect,
-  CreditBalance,
-  EndCallOptions,
-  ReleaseRequest,
-  StartCallResult,
-  ListRecordingsQuery,
-  ListRecordingsResponse,
-  RecordingArtifact,
-  RecordingAccessResponse,
-  CreateRenderInput,
-  CreateSpeechInput,
-  CreateSpeechStreamRequest,
-  SpeechStreamEvent,
-  SpeechResult,
-  ListRendersQuery,
-  ListRendersResponse,
-  Render,
-  RenderAccessResponse,
+import {
+  ANIMA_BODY_MODES,
+  type Asset,
+  type ListSessionsOptions,
+  type UsageSession,
+  type UsageSessionPage,
+  type AssetKind,
+  type Avatar,
+  type CreateAnimaAvatarInput,
+  type CreateAnimaAvatarUnifiedInput,
+  type CreateAvatarInput,
+  type CreateVideoAvatarInput,
+  type RegisteredAvatar,
+  type AvatarSourceSwap,
+  type AvatarUpdate,
+  type CallMode,
+  type CallPolicy,
+  type ClipLibraryDeclaration,
+  type ClipLibrary,
+  type ClipLibraryUpdate,
+  type LoopRedirect,
+  type CreditBalance,
+  type EndCallOptions,
+  type ReleaseRequest,
+  type StartCallResult,
+  type ListRecordingsQuery,
+  type ListRecordingsResponse,
+  type RecordingArtifact,
+  type RecordingAccessResponse,
+  type CreateRenderInput,
+  type CreateSpeechInput,
+  type CreateSpeechStreamRequest,
+  type SpeechStreamEvent,
+  type SpeechResult,
+  type ListRendersQuery,
+  type ListRendersResponse,
+  type Render,
+  type RenderAccessResponse,
 } from "./types.ts";
+
+const animaBodyModeSchema = z.enum(ANIMA_BODY_MODES);
+const wireAnimaShape = createAnimaAvatarInputSchema.shape.anima.unwrap().shape;
+const animaCreateSpecSchema = z.union([
+  z.strictObject({ ...wireAnimaShape, body: animaBodyModeSchema.optional() }),
+  z.strictObject({ body: animaBodyModeSchema }),
+]);
+const createAnimaUnifiedInputSchema = z.strictObject({
+  displayName: createAnimaAvatarInputSchema.shape.displayName,
+  renderer: z.literal("anima"),
+  settings: createAnimaAvatarInputSchema.shape.settings,
+  metadata: createAnimaAvatarInputSchema.shape.metadata,
+  anima: animaCreateSpecSchema.optional(),
+  voice: createAnimaAvatarInputSchema.shape.voice,
+});
 
 const DEFAULT_BASE_URL = "https://realtimeavatar.ai/api/v1";
 const RENDER_MISMATCH = "Render response did not match the SDK contract";
@@ -69,7 +88,7 @@ const SPEECH_MISMATCH = "Speech response did not match the SDK contract";
 const MAX_SPEECH_RESPONSE_BYTES = 24 * 1024 * 1024;
 
 /** Must equal the version in package.json — a test asserts it, so drift fails CI. */
-export const SDK_VERSION = "0.44.0";
+export const SDK_VERSION = "0.45.0";
 
 
 
@@ -221,6 +240,7 @@ export class RealtimeAvatar {
     if (!isRecord(raw)) throw new RealtimeAvatarError("Invalid session grant");
     return {
       status: "ready",
+      ...(grant.anima === undefined ? {} : { anima: grant.anima }),
       ...(grant.recording === undefined ? {} : { recording: grant.recording }),
       ...(grant.recording_mode === undefined ? {} : { recordingMode: grant.recording_mode }),
       ...(grant.recordings === undefined ? {} : { recordings: grant.recordings }),
@@ -331,20 +351,10 @@ export class RealtimeAvatar {
   }
 
   /**
-   * Register a character from ONE still image. The platform generates everything moving:
-   * the resting loop she idles in, then a starter motion library rendered against her rest
-   * pose. No footage, no clip URLs, nothing to shoot.
+   * Register a video character from ONE still image.
    *
-   * `motionPrompt` directs the RESTING LOOP — the video she plays when nothing else is
-   * happening — and it is the only chance to direct it, because there is no API today that
-   * re-generates a loop after creation (see {@link updateAvatar} for the one thing that can
-   * be re-pointed). Describe a small closed arc that returns to where it started: "settles
-   * into frame, breathes gently, a slow blink". Omit it and the house default is used.
-   *
-   * Creation returns while the avatar is still `preprocessing`; poll {@link getAvatar} until
-   * it leaves that state. The loop is load-bearing, so a failure there settles `failed` with
-   * a readable error — the motion library is not, and a library failure degrades to
-   * loop-only rather than demoting the character.
+   * @deprecated Prefer the converged {@link createAvatar} (`createAvatar({ displayName, imageUrl, ... })`),
+   * which supports both video and Anima avatars through one entry point.
    */
   async createAvatarFromImage(input: {
     displayName: string;
@@ -354,54 +364,83 @@ export class RealtimeAvatar {
     settings?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
   }): Promise<Avatar> {
-    const asset = await this.createRemoteAsset({ kind: "image", remoteUrl: input.imageUrl });
-    return this.createAvatar({
-      displayName: input.displayName,
-      sourceKind: "image",
-      sourceAssetId: asset.id,
-      motionPrompt: input.motionPrompt,
-      voice: input.voice,
-      settings: input.settings,
-      metadata: input.metadata,
-    });
+    return this.createAvatar({ ...input, renderer: "video" });
   }
 
   /**
-   * Register an Anima avatar for voice sessions: your application owns the rig and the rendering,
-   * the platform owns identity, voice and sessions. No assets, motion generation or
-   * automatic voice casting: supply an explicit provider and voice_id, then mint with mode voice.
+   * Register an Anima avatar: your application or Anima service owns the rig and rendering,
+   * the platform owns identity, voice and sessions.
+   *
+   * @deprecated Prefer the converged {@link createAvatar} (`createAvatar({ displayName, renderer: "anima", voice, anima })`),
+   * which also supports declaring `anima.body` (`"rig"` | `"video"`).
    */
   async createAnimaAvatar(input: CreateAnimaAvatarInput): Promise<RegisteredAvatar> {
-    const { voice, ...identity } = createAnimaAvatarInputSchema.parse(input);
-    const body: Omit<components["schemas"]["CreateAvatarRequest"], "settings" | "metadata"> &
-      Partial<Pick<components["schemas"]["CreateAvatarRequest"], "settings" | "metadata">> = {
-      ...identity,
-      renderer: "anima",
-      sourceKind: "image",
-      voice: { voice },
-    };
-    return this.#contract(
-      await this.#request("POST", "/avatars", { json: body }),
-      avatarResponseSchema,
-      "Avatar response did not match the SDK contract",
-    );
+    const parsed = createAnimaAvatarInputSchema.parse(input);
+    return this.createAvatar({ ...parsed, renderer: "anima" });
   }
 
-  async createAvatar(input: {
-    displayName: string;
-    sourceKind: "image" | "video";
-    sourceAssetId: string;
-    /** Art direction for the generated resting loop. Image sources only — a video source
-     *  already IS the loop, and the platform ignores it there. */
-    motionPrompt?: string;
-    voice?: unknown;
-    settings?: Record<string, unknown>;
-    metadata?: Record<string, unknown>;
-  }): Promise<Avatar> {
+  /**
+   * Create a character — either platform-rendered video (default) or interactive 2.5D Anima
+   * (`renderer: "anima"`).
+   *
+   * - **Video (`renderer?: "video"`)**: pass `imageUrl` (or a pre-created `sourceKind` + `sourceAssetId`)
+   *   and optional `motionPrompt`. Returns while `preprocessing`; poll {@link getAvatar}.
+   * - **Anima (`renderer: "anima"`)**: pass an explicit `voice` and optional `anima`
+   *   (`{ playerUrl, characterId?, body?: "rig" | "video" }` or `{ body: "rig" | "video" }`).
+   *   Returns immediately as `ready`, validated against the full avatar contract.
+   */
+  async createAvatar(input: CreateAnimaAvatarUnifiedInput): Promise<RegisteredAvatar>;
+  async createAvatar(input: CreateVideoAvatarInput): Promise<Avatar>;
+  async createAvatar(input: CreateAvatarInput): Promise<Avatar>;
+  async createAvatar(input: CreateAvatarInput): Promise<Avatar | RegisteredAvatar> {
+    if (input.renderer === "anima") {
+      const { voice, anima, settings, ...identity } = createAnimaUnifiedInputSchema.parse(input);
+      const wireAnima = anima && "playerUrl" in anima && anima.playerUrl !== undefined
+        ? {
+            playerUrl: anima.playerUrl,
+            ...(anima.characterId !== undefined ? { characterId: anima.characterId } : {}),
+          }
+        : undefined;
+      let mergedSettings = settings;
+      if (anima?.body !== undefined) {
+        const existingAnima = settings && isRecord(settings.anima) ? settings.anima : {};
+        mergedSettings = { ...settings, anima: { ...existingAnima, body: anima.body } };
+      }
+      const body: Omit<components["schemas"]["CreateAvatarRequest"], "settings" | "metadata"> &
+        Partial<Pick<components["schemas"]["CreateAvatarRequest"], "settings" | "metadata">> = {
+        ...identity,
+        renderer: "anima",
+        sourceKind: "image",
+        voice: { voice },
+        ...(wireAnima !== undefined ? { anima: wireAnima } : {}),
+        ...(mergedSettings !== undefined ? { settings: mergedSettings } : {}),
+      };
+      return this.#contract(
+        await this.#request("POST", "/avatars", { json: body }),
+        avatarResponseSchema,
+        "Avatar response did not match the SDK contract",
+      );
+    }
+
+    if (input.renderer !== undefined) {
+      avatarResponseSchema.shape.renderer.parse(input.renderer);
+    }
+
+    let sourceKind: "image" | "video";
+    let sourceAssetId: string;
+    if ("imageUrl" in input && input.imageUrl !== undefined) {
+      const asset = await this.createRemoteAsset({ kind: "image", remoteUrl: input.imageUrl });
+      sourceKind = "image";
+      sourceAssetId = asset.id;
+    } else {
+      sourceKind = input.sourceKind;
+      sourceAssetId = input.sourceAssetId;
+    }
+
     const body: Record<string, unknown> = {
       displayName: input.displayName,
-      sourceKind: input.sourceKind,
-      sourceAssetId: input.sourceAssetId,
+      sourceKind,
+      sourceAssetId,
     };
     if (input.motionPrompt !== undefined) body.motionPrompt = input.motionPrompt;
     if (input.voice !== undefined) body.voice = input.voice;
