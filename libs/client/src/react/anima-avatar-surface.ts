@@ -47,8 +47,17 @@ export class AnimaPlayerBridge {
   }
 
   markReady(): void {
+    if (this.#ready) return;
     this.#ready = true;
+    this.#post({ type: "theme", theme: "transparent" });
     this.#post({ type: "frame", frame: STAGE_FRAME });
+    this.#post({ type: "presence", mode: "expressive" });
+    this.#post({ type: "follow", enabled: true });
+  }
+
+  hello(): void {
+    if (this.#ready) return;
+    this.#post({ type: "hello" });
   }
 
   reset(): void {
@@ -211,8 +220,13 @@ export function AnimaAvatarSurface(props: AnimaAvatarSurfaceProps): ReactNode {
       });
     };
     window.addEventListener("message", onMessage);
+    const ping = window.setTimeout(() => {
+      bridge.configure(iframeRef.current?.contentWindow ?? null, targetOrigin, anima.character_id);
+      bridge.hello();
+    }, 300);
     return () => {
       window.removeEventListener("message", onMessage);
+      window.clearTimeout(ping);
       if (raf1) window.cancelAnimationFrame(raf1);
       if (raf2) window.cancelAnimationFrame(raf2);
     };
@@ -242,6 +256,10 @@ export function AnimaAvatarSurface(props: AnimaAvatarSurfaceProps): ReactNode {
       src: anima.player_url,
       title: "Anima avatar",
       allow: "autoplay",
+      onLoad: () => {
+        bridge.configure(iframeRef.current?.contentWindow ?? null, targetOrigin, anima.character_id);
+        bridge.hello();
+      },
       style: { ...LAYER_FILL, opacity: 0 },
     }),
     children ? createElement("div", { key: "overlay", style: OVERLAY_LAYER }, children) : null,
