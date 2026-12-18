@@ -16,7 +16,8 @@
  * additive. Reach for it when you genuinely need to own the room.
  */
 import { createElement, Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
-import { attachCorrelatedAudio } from "../../../browser/src/correlated-audio.ts";
+import { attachCorrelatedAudio, type CorrelatedAudioObserver } from "../../../browser/src/correlated-audio.ts";
+import { AnimaAvatarSurface, AnimaPlayerBridge } from "./anima-avatar-surface";
 import { AvatarVideoSurface, type AvatarVideoFit } from "./avatar-video-surface";
 import { RealtimeAvatarLiveKitRoom } from "./livekit";
 import {
@@ -311,11 +312,37 @@ export function useAvatarCall(props: AvatarCallProps): { call: AvatarCallHandle;
       );
   const overlay = props.children ? props.children(call) : null;
 
+  const animaGrant = session.grant?.anima;
+  const animaBridgeRef = useRef<AnimaPlayerBridge | null>(null);
+  if (animaBridgeRef.current === null) animaBridgeRef.current = new AnimaPlayerBridge();
+  const animaBridge = animaBridgeRef.current;
+
+  const animaObserverRef = useRef<CorrelatedAudioObserver | null>(null);
+  if (animaObserverRef.current === null) {
+    animaObserverRef.current = {
+      onPosition() {},
+      onInvalidated(reason) {
+        if (reason === "cancelled") animaBridge.interrupt();
+      },
+      onMouthFrame(frame) {
+        animaBridge.pushMouth(frame);
+      },
+    };
+  }
+
+  const builtInAnimaCorrelatedAudio = animaGrant && props.correlatedAudio === undefined ? animaObserverRef.current : undefined;
+  const effectiveCorrelatedAudio = props.correlatedAudio ?? builtInAnimaCorrelatedAudio;
+  const bridgeLifecycle = effectiveCorrelatedAudio === session.correlatedAudio
+    ? session
+    : { ...session, correlatedAudio: effectiveCorrelatedAudio };
+
+  const surfaceOverlay = overlay === null && unlock === null ? null : createElement(Fragment, null, overlay, unlock);
+
   const view = createElement(
     RealtimeAvatarLiveKitRoom,
     {
       grant: session.grant,
-      renderRoomAudio: props.correlatedAudio === undefined,
+      renderRoomAudio: effectiveCorrelatedAudio === undefined,
       // LiveKit captures the microphone on connect from this value, so a mute chosen while
       // waiting is honoured rather than overridden when the call goes live.
       audio: props.listen !== false && !session.microphoneMuted,
@@ -325,23 +352,37 @@ export function useAvatarCall(props: AvatarCallProps): { call: AvatarCallHandle;
     },
     createElement(SessionLifecycleRoomBridge, {
       key: "bridge",
-      lifecycle: session,
+      lifecycle: bridgeLifecycle,
       microphone: props.listen !== false,
       onConnectionDetailsChange: props.onConnectionDetailsChange,
     }),
-    createElement(
-      AvatarVideoSurface,
-      {
-        key: "surface",
-        idleVideoUrl: props.idleVideoUrl ?? null,
-        poster: props.poster ?? null,
-        fit: props.fit ?? "cover",
-        showLiveBadge: props.showLiveBadge,
-        className: props.className,
-        style: props.style,
-      },
-      overlay === null && unlock === null ? null : createElement(Fragment, null, overlay, unlock),
-    ),
+    animaGrant
+      ? createElement(
+          AnimaAvatarSurface,
+          {
+            key: "surface",
+            anima: animaGrant,
+            bridge: animaBridge,
+            poster: props.poster ?? null,
+            fit: props.fit ?? "cover",
+            className: props.className,
+            style: props.style,
+          },
+          surfaceOverlay,
+        )
+      : createElement(
+          AvatarVideoSurface,
+          {
+            key: "surface",
+            idleVideoUrl: props.idleVideoUrl ?? null,
+            poster: props.poster ?? null,
+            fit: props.fit ?? "cover",
+            showLiveBadge: props.showLiveBadge,
+            className: props.className,
+            style: props.style,
+          },
+          surfaceOverlay,
+        ),
   );
 
   return { call, view };

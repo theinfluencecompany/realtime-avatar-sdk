@@ -12,7 +12,7 @@ Next.js, Express, Hono and TanStack Start, and React and React Native bindings.
   credit to build one avatar and try a call. No card.
 
 ```bash
-npm install --save-exact realtime-avatar@0.43.0
+npm install --save-exact realtime-avatar@0.44.0
 ```
 
 ```ts

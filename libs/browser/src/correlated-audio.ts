@@ -1,6 +1,7 @@
 import { RoomEvent, type ByteStreamReader, type Room } from "livekit-client";
 import {
   CORRELATED_AUDIO_CONTRACT,
+  CORRELATED_MOUTH_CONTRACT,
   correlatedAudioHeaderSchema,
   correlatedAudioCancelSchema,
   type CorrelatedAudioHeader,
@@ -12,13 +13,92 @@ import type { AttachRemoteAudioOptions } from "./remote-audio.ts";
 export type CorrelatedAudioPosition = Readonly<Pick<CorrelatedAudioHeader,
   "session_id" | "generation_id" | "utterance_id" | "stream_id" | "epoch"
 > & { samples: number; sampleRate: CorrelatedAudioHeader["sample_rate"]; state: "playing" | "finished" }>;
+export type CorrelatedMouthFrame = Readonly<{
+  utteranceId: string;
+  elapsedMs: number;
+  open: number;
+  jaw: number;
+  spread: number;
+  tuck: number;
+  press: number;
+  speaking: boolean;
+}>;
+export type CorrelatedMouthSpan = Readonly<{
+  sampleOffset: number;
+  samples: number;
+  frameCount: number;
+  channels: Uint8Array;
+}>;
 export type CorrelatedAudioInvalidation = "cancelled" | "connection_lost" | "invalid_stream" | "disposed";
 export type CorrelatedAudioObserver = Readonly<{
   prepare?: (header: CorrelatedAudioHeader, signal: AbortSignal) => Promise<void>;
   onPosition: (position: CorrelatedAudioPosition) => void;
   onInvalidated: (reason: CorrelatedAudioInvalidation) => void;
   onPlaybackBlocked?: AttachRemoteAudioOptions["onPlaybackBlocked"];
+  /** Optional 100 FPS mouth articulation frames paired with `rta.audio.v1` via `rta.mouth.v1`. */
+  onMouthFrame?: (frame: CorrelatedMouthFrame) => void;
 }>;
+
+const MOUTH_HEADER_BYTES = 10;
+const MOUTH_MAX_FRAMES_PER_SPAN = 2_000;
+const MOUTH_OPEN_SCALE = 0.92;
+
+/** Decodes concatenated `rta.mouth.v1` binary spans (`[sample_offset:u32le][samples:u32le][frame_count:u16le][5*N u8]`). */
+export function decodeCorrelatedMouthSpans(bytes: Uint8Array): { spans: CorrelatedMouthSpan[]; rest: Uint8Array } {
+  const spans: CorrelatedMouthSpan[] = [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 0;
+  while (offset + MOUTH_HEADER_BYTES <= bytes.byteLength) {
+    const sampleOffset = view.getUint32(offset, true);
+    const samples = view.getUint32(offset + 4, true);
+    const frameCount = view.getUint16(offset + 8, true);
+    if (frameCount > MOUTH_MAX_FRAMES_PER_SPAN) throw new Error("Mouth span exceeds contract frame bound");
+    const payloadBytes = frameCount * CORRELATED_MOUTH_CONTRACT.channels;
+    const totalBytes = MOUTH_HEADER_BYTES + payloadBytes;
+    if (offset + totalBytes > bytes.byteLength) break;
+    spans.push({
+      sampleOffset,
+      samples,
+      frameCount,
+      channels: bytes.slice(offset + MOUTH_HEADER_BYTES, offset + totalBytes),
+    });
+    offset += totalBytes;
+  }
+  return { spans, rest: offset < bytes.byteLength ? bytes.slice(offset) : new Uint8Array(0) };
+}
+
+/** Samples the 5-channel articulation frame aligned to PCM sample `sample` on `sampleRate`. */
+export function sampleCorrelatedMouthFrame(
+  spans: readonly CorrelatedMouthSpan[] | undefined,
+  sample: number,
+  sampleRate: number,
+  utteranceId: string,
+): CorrelatedMouthFrame | null {
+  if (!spans || spans.length === 0) return null;
+  let chosen: CorrelatedMouthSpan | undefined;
+  for (let i = spans.length - 1; i >= 0; i--) {
+    const span = spans[i];
+    if (sample >= span.sampleOffset && sample < span.sampleOffset + span.samples) {
+      chosen = span;
+      break;
+    }
+    if (chosen === undefined && sample >= span.sampleOffset) chosen = span;
+  }
+  if (!chosen || chosen.frameCount === 0) return null;
+  const elapsedInSpanSec = Math.max(0, (sample - chosen.sampleOffset) / sampleRate);
+  const frameIndex = Math.min(chosen.frameCount - 1, Math.floor(elapsedInSpanSec * CORRELATED_MOUTH_CONTRACT.fps));
+  const base = frameIndex * CORRELATED_MOUTH_CONTRACT.channels;
+  return {
+    utteranceId,
+    elapsedMs: Math.round((sample / sampleRate) * 1000),
+    open: (chosen.channels[base] / 255) * MOUTH_OPEN_SCALE,
+    jaw: chosen.channels[base + 1] / 255,
+    spread: (chosen.channels[base + 2] / 255) * 2 - 1,
+    tuck: chosen.channels[base + 3] / 255,
+    press: chosen.channels[base + 4] / 255,
+    speaking: true,
+  };
+}
 export type AttachCorrelatedAudioOptions = CorrelatedAudioObserver & Readonly<{
   sessionId: CorrelatedAudioHeader["session_id"];
   agentIdentity: string;
@@ -64,6 +144,9 @@ export function attachCorrelatedAudio(room: AudioRoom, options: AttachCorrelated
   const binding = previous?.sessionId === options.sessionId ? previous : { sessionId: options.sessionId, epoch: 1, unavailable: false, seen: new Set<string>() };
   bindings.set(room, binding);
   const sources: Source[] = [];
+  const mouthSpansByStream = new Map<string, CorrelatedMouthSpan[]>();
+  const mouthAborts = new Set<AbortController>();
+  let lastMouthUtteranceId = "";
   const active = (source: Source): boolean => sources.includes(source);
   const buffered = (): number => sources.reduce((sum, source) => sum + source.received - source.consumed, 0);
   let nextStart = 0;
@@ -76,8 +159,34 @@ export function attachCorrelatedAudio(room: AudioRoom, options: AttachCorrelated
     session_id: header.session_id, generation_id: header.generation_id,
     utterance_id: header.utterance_id, stream_id: header.stream_id, epoch: header.epoch,
   });
+  const emitMouthClosed = (utteranceId: string, elapsedMs = 0): void => {
+    if (!options.onMouthFrame || !utteranceId) return;
+    notify(() => options.onMouthFrame?.({
+      utteranceId,
+      elapsedMs,
+      open: 0,
+      jaw: 0,
+      spread: 0,
+      tuck: 0,
+      press: 0,
+      speaking: false,
+    }));
+  };
   const position = (current: Source, state: CorrelatedAudioPosition["state"]): void => {
     notify(() => options.onPosition({ ...identity(current.header), samples: current.consumed, sampleRate: current.header.sample_rate, state }));
+    if (!options.onMouthFrame) return;
+    const key = `${current.header.epoch}/${current.header.stream_id}`;
+    if (state === "finished") {
+      mouthSpansByStream.delete(key);
+      emitMouthClosed(current.header.utterance_id, Math.round((current.consumed / current.header.sample_rate) * 1000));
+      if (lastMouthUtteranceId === current.header.utterance_id) lastMouthUtteranceId = "";
+      return;
+    }
+    const frame = sampleCorrelatedMouthFrame(mouthSpansByStream.get(key), current.consumed, current.header.sample_rate, current.header.utterance_id);
+    if (frame) {
+      lastMouthUtteranceId = current.header.utterance_id;
+      notify(() => options.onMouthFrame?.(frame));
+    }
   };
   const receipt = (current: Source, status: CorrelatedAudioReceipt["status"]): void => {
     const payload: CorrelatedAudioReceipt = { ...identity(current.header), status, samples: current.consumed };
@@ -106,6 +215,14 @@ export function attachCorrelatedAudio(room: AudioRoom, options: AttachCorrelated
       current.abort.abort();
       for (const segment of current.segments) { segment.node.onended = null; segment.node.stop(); segment.node.disconnect(); }
       current.segments.length = 0;
+    }
+    for (const abort of mouthAborts) abort.abort();
+    mouthAborts.clear();
+    mouthSpansByStream.clear();
+    if (lastMouthUtteranceId) {
+      const closedId = lastMouthUtteranceId;
+      lastMouthUtteranceId = "";
+      emitMouthClosed(closedId);
     }
     nextStart = context?.currentTime ?? 0;
     wake();
@@ -259,6 +376,35 @@ export function attachCorrelatedAudio(room: AudioRoom, options: AttachCorrelated
       if (active(current)) invalidate("invalid_stream");
     }
   }
+  async function receiveMouth(reader: AudioReader, participant: { identity: string }): Promise<void> {
+    if (disposed || binding.unavailable || room.state !== "connected" || participant.identity !== options.agentIdentity) return;
+    let value: unknown;
+    try { value = JSON.parse(reader.info.attributes?.["rta.audio"] ?? ""); } catch { return; }
+    const parsed = correlatedAudioHeaderSchema.safeParse(value);
+    if (!parsed.success || parsed.data.session_id !== options.sessionId || parsed.data.epoch < binding.epoch) return;
+    const header = parsed.data;
+    if (reader.info.id !== `mth_${header.stream_id}`) return;
+    const key = `${header.epoch}/${header.stream_id}`;
+    const abort = new AbortController();
+    mouthAborts.add(abort);
+    let pending: Uint8Array = new Uint8Array(0);
+    const list = mouthSpansByStream.get(key) ?? [];
+    mouthSpansByStream.set(key, list);
+    try {
+      for await (const chunk of reader.withAbortSignal(abort.signal)) {
+        if (disposed || abort.signal.aborted || header.epoch < binding.epoch) break;
+        const combined = pending.byteLength > 0 ? new Uint8Array(pending.byteLength + chunk.byteLength) : chunk;
+        if (pending.byteLength > 0) {
+          combined.set(pending, 0);
+          combined.set(chunk, pending.byteLength);
+        }
+        const { spans, rest } = decodeCorrelatedMouthSpans(combined);
+        pending = rest;
+        if (spans.length > 0 && list.length < 4_000) list.push(...spans);
+      }
+    } catch { /* Mouth stream errors never disrupt audio playback. */ }
+    finally { mouthAborts.delete(abort); }
+  }
   const cancel: Parameters<Room["localParticipant"]["registerRpcMethod"]>[1] = async data => {
     if (disposed || binding.unavailable || room.state !== "connected" || data.callerIdentity !== options.agentIdentity) throw new Error("Unbound audio cancellation");
     const value: unknown = JSON.parse(data.payload);
@@ -273,11 +419,17 @@ export function attachCorrelatedAudio(room: AudioRoom, options: AttachCorrelated
   const changed = (): void => { if (["disconnected", "reconnecting", "signalReconnecting"].includes(room.state)) lost(); };
   const participantLeft = (participant: { identity: string }): void => { if (participant.identity === options.agentIdentity) lost(); };
   let registered = false;
+  let mouthRegistered = false;
   try {
     room.registerByteStreamHandler(CORRELATED_AUDIO_CONTRACT.topic, (reader, participant) => { void receive(reader, participant); });
     registered = true;
+    if (options.onMouthFrame !== undefined) {
+      room.registerByteStreamHandler(CORRELATED_MOUTH_CONTRACT.topic, (reader, participant) => { void receiveMouth(reader, participant); });
+      mouthRegistered = true;
+    }
     room.localParticipant.registerRpcMethod(CORRELATED_AUDIO_CONTRACT.cancelMethod, cancel);
   } catch (error) {
+    if (mouthRegistered) room.unregisterByteStreamHandler(CORRELATED_MOUTH_CONTRACT.topic);
     if (registered) room.unregisterByteStreamHandler(CORRELATED_AUDIO_CONTRACT.topic);
     attachments.delete(room);
     throw error;
@@ -303,6 +455,7 @@ export function attachCorrelatedAudio(room: AudioRoom, options: AttachCorrelated
       disposed = true;
       clearInterval(timer);
       cancelAnimationFrame(frame);
+      if (mouthRegistered) room.unregisterByteStreamHandler(CORRELATED_MOUTH_CONTRACT.topic);
       room.unregisterByteStreamHandler(CORRELATED_AUDIO_CONTRACT.topic);
       room.localParticipant.unregisterRpcMethod(CORRELATED_AUDIO_CONTRACT.cancelMethod);
       room.off(RoomEvent.Reconnecting, lost);

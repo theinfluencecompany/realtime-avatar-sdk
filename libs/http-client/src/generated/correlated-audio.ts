@@ -61,6 +61,18 @@ const schema15 = z.object({
   "message": schema13,
   "fatal": schema14,
 });
+
+const schema16 = z.url().max(2048);
+
+const schema17 = z.string().min(1).max(160);
+
+const schema18 = z.literal("v1");
+
+const schema19 = z.strictObject({
+  "player_url": schema16,
+  "character_id": schema17.optional(),
+  "mouth": schema18,
+});
 export const correlatedAudioHeaderSchema = schema6;
 export type CorrelatedAudioHeader = z.infer<typeof correlatedAudioHeaderSchema>;
 type _CorrelatedAudioHeaderParity = AssertTrue<[CorrelatedAudioHeader] extends [Wire["CorrelatedAudioHeader"]] ? [Wire["CorrelatedAudioHeader"]] extends [CorrelatedAudioHeader] ? true : false : false>;
@@ -76,6 +88,9 @@ type _CorrelatedAudioCancelParity = AssertTrue<[CorrelatedAudioCancel] extends [
 export const externalLlmErrorFrameSchema = schema15;
 export type ExternalLlmErrorFrame = z.infer<typeof externalLlmErrorFrameSchema>;
 type _ExternalLlmErrorFrameParity = AssertTrue<[ExternalLlmErrorFrame] extends [Wire["ExternalLlmErrorFrame"]] ? [Wire["ExternalLlmErrorFrame"]] extends [ExternalLlmErrorFrame] ? true : false : false>;
+export const animaSessionGrantSchema = schema19;
+export type AnimaSessionGrant = z.infer<typeof animaSessionGrantSchema>;
+type _AnimaSessionGrantParity = AssertTrue<[AnimaSessionGrant] extends [NonNullable<Wire["LiveKitSessionGrant"]["anima"]>] ? [NonNullable<Wire["LiveKitSessionGrant"]["anima"]>] extends [AnimaSessionGrant] ? true : false : false>;
 export const CORRELATED_AUDIO_CONTRACT = {
   "topic": "rta.audio.v1",
   "receiptMethod": "rta.audio.receipt.v1",
@@ -83,4 +98,9 @@ export const CORRELATED_AUDIO_CONTRACT = {
   "maxSamples": 1440000,
   "maxChunkBytes": 48000,
   "maxBufferedSamples": 48000
+} as const;
+export const CORRELATED_MOUTH_CONTRACT = {
+  "topic": "rta.mouth.v1",
+  "fps": 100,
+  "channels": 5
 } as const;

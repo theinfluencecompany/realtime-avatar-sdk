@@ -8,90 +8,99 @@ const schema0 = z.string().min(1).max(160);
 
 const schema1 = z.custom<Record<string, unknown>>((value): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value));
 
-const schema2 = z.enum(["cartesia","fish"]);
+const schema2 = z.url().max(2048);
 
-const schema3 = z.string().min(1).max(240);
-
-const schema4 = z.string().min(1).max(120);
-
-const schema5 = z.number().min(0.5).max(2);
-
-const schema6 = z.null();
-
-const schema7 = z.union([schema5, schema6]);
-
-const schema8 = z.string().min(1).max(80);
-
-const schema9 = z.union([schema8, schema6]);
-
-const schema10 = z.string().min(2).max(16);
-
-const schema11 = z.union([schema10, schema6]);
-
-const schema12 = z.strictObject({
-  "provider": schema2,
-  "voice_id": schema3,
-  "model": schema4.optional(),
-  "speed": schema7.optional(),
-  "emotion": schema9.optional(),
-  "language": schema11.optional(),
+const schema3 = z.strictObject({
+  "playerUrl": schema2,
+  "characterId": schema0.optional(),
 });
 
-const schema13 = z.string().min(8).max(80);
+const schema4 = z.enum(["cartesia","fish"]);
 
-const schema14 = z.string();
+const schema5 = z.string().min(1).max(240);
 
-const schema15 = z.enum(["video","anima"]);
+const schema6 = z.string().min(1).max(120);
 
-const schema16 = z.enum(["image","video"]);
+const schema7 = z.number().min(0.5).max(2);
 
-const schema17 = z.enum(["realtime-avatar-live-v1","realtime-avatar-video-v1"]);
+const schema8 = z.null();
 
-const schema18 = z.union([schema13, schema6]);
+const schema9 = z.union([schema7, schema8]);
 
-const schema19 = z.enum(["draft","preprocessing","ready","failed","disabled","deleted"]);
+const schema10 = z.string().min(1).max(80);
 
-const schema20 = z.union([schema14, schema6]);
+const schema11 = z.union([schema10, schema8]);
 
-const schema21 = z.enum(["none","queued","generating","ready","failed"]);
+const schema12 = z.string().min(2).max(16);
 
-const schema22 = z.enum(["local","gemini","openai"]);
+const schema13 = z.union([schema12, schema8]);
 
-const schema23 = z.string().max(200);
-
-const schema24 = z.union([schema23, schema6]);
-
-const schema25 = z.strictObject({
-  "provider": schema22,
-  "model": schema24.optional(),
+const schema14 = z.strictObject({
+  "provider": schema4,
+  "voice_id": schema5,
+  "model": schema6.optional(),
+  "speed": schema9.optional(),
+  "emotion": schema11.optional(),
+  "language": schema13.optional(),
 });
 
-const schema26 = z.union([schema25, schema6]);
+const schema15 = z.string().min(8).max(80);
+
+const schema16 = z.string();
+
+const schema17 = z.enum(["video","anima"]);
+
+const schema18 = z.enum(["image","video"]);
+
+const schema19 = z.enum(["realtime-avatar-live-v1","realtime-avatar-video-v1"]);
+
+const schema20 = z.union([schema15, schema8]);
+
+const schema21 = z.enum(["draft","preprocessing","ready","failed","disabled","deleted"]);
+
+const schema22 = z.union([schema16, schema8]);
+
+const schema23 = z.enum(["none","queued","generating","ready","failed"]);
+
+const schema24 = z.enum(["local","gemini","openai"]);
+
+const schema25 = z.string().max(200);
+
+const schema26 = z.union([schema25, schema8]);
 
 const schema27 = z.strictObject({
-  "id": schema13,
-  "tenantId": schema13,
-  "displayName": schema14,
-  "renderer": schema15,
-  "sourceKind": schema16,
-  "modelId": schema17,
-  "sourceAssetId": schema18,
-  "status": schema19,
-  "error": schema20,
-  "idleVideoStatus": schema21,
-  "defaultVoiceId": schema20,
-  "llm": schema26,
-  "createdAt": schema14,
-  "updatedAt": schema14,
+  "provider": schema24,
+  "model": schema26.optional(),
+});
+
+const schema28 = z.union([schema27, schema8]);
+
+const schema29 = z.strictObject({
+  "id": schema15,
+  "tenantId": schema15,
+  "displayName": schema16,
+  "renderer": schema17,
+  "sourceKind": schema18,
+  "modelId": schema19,
+  "sourceAssetId": schema20,
+  "status": schema21,
+  "error": schema22,
+  "idleVideoStatus": schema23,
+  "defaultVoiceId": schema22,
+  "llm": schema28,
+  "anima": schema3.optional(),
+  "createdAt": schema16,
+  "updatedAt": schema16,
 });
 
 // OpenAPI's required-only voice union becomes unknown in openapi-typescript. Derive the
 // explicit selector from its generated executable schema, not that lossy union.
-export const explicitAvatarVoiceSchema = schema12;
+export const explicitAvatarVoiceSchema = schema14;
 export const createAnimaAvatarInputSchema = z.strictObject({
   displayName: schema0,
   settings: schema1.optional(),
   metadata: schema1.optional(),
-  voice: schema12,
+  anima: schema3.optional(),
+  voice: schema14,
 });
-export const avatarResponseSchema = schema27;
+export const avatarResponseSchema = schema29;

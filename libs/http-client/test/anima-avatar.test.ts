@@ -53,6 +53,17 @@ test("Anima registration forwards provided settings and metadata without manufac
   assert.deepEqual(requests[0]?.body, { ...input, renderer: "anima", sourceKind: "image", voice: { voice: input.voice } });
 });
 
+test("Anima registration and update forward native anima player spec and return parsed anima spec", async () => {
+  const anima = { playerUrl: "https://anima.example.com/talk/engine/?character=yinfeng", characterId: "yinfeng" };
+  const { client, requests } = mock({ ...avatar, anima });
+  const created = await client.createAnimaAvatar({ displayName: "Rin", voice, anima });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0]?.body, { displayName: "Rin", anima, renderer: "anima", sourceKind: "image", voice: { voice } });
+  assert.deepEqual(created.anima, anima);
+  const updated = await client.updateAvatar(avatar.id, { anima });
+  assert.deepEqual(updated.anima, anima);
+});
+
 test("Anima registration rejects source controls and malformed or automatic voices before network I/O", async () => {
   const { client, requests } = mock();
   const input = { displayName: "Rin", voice };

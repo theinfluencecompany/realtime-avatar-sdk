@@ -624,6 +624,11 @@ export interface components {
             /** @default primary */
             capacity_pool: string;
             /**
+             * @description Desired avatar engine capability (e.g. 'vidu_s3'). Resolves to ENGINE_PROFILES[engine].defaultPool when capacity_pool is not explicitly pinned.
+             * @enum {string}
+             */
+            engine?: "lipsync_trt" | "vidu_s3";
+            /**
              * @default avatar
              * @enum {string}
              */
@@ -1099,6 +1104,17 @@ export interface components {
                 /** Format: date-time */
                 expiresAt: string;
             };
+            /** @description Returned for Anima renderer sessions when the avatar has a configured player URL. Tells the SDK to mount the Anima surface and feed paired rta.mouth.v1 frames. */
+            readonly anima?: {
+                /** Format: uri */
+                player_url: string;
+                character_id?: string;
+                /**
+                 * @default v1
+                 * @constant
+                 */
+                mouth: "v1";
+            };
         };
         LiveKitCapacitySnapshot: {
             capacity_pool: string;
@@ -1501,6 +1517,11 @@ export interface components {
                 provider: "local" | "gemini" | "openai";
                 model?: string | null;
             } | null;
+            anima?: {
+                /** Format: uri */
+                playerUrl: string;
+                characterId?: string;
+            };
             createdAt: string;
             updatedAt: string;
         };
@@ -1512,6 +1533,11 @@ export interface components {
              * @enum {string}
              */
             renderer: "video" | "anima";
+            anima?: {
+                /** Format: uri */
+                playerUrl: string;
+                characterId?: string;
+            };
             /**
              * @description `image` is how avatars are created: upload a portrait, and the platform generates the looping source video and the motion library from it. `video` is CLOSED — it survives in this enum for a handful of grandfathered tenants, and `createAvatar` answers everyone else `422` ("Creating from a supplied video is closed"). The gate is a per-tenant flag that fails closed, so treat `video` as unavailable unless you already know yours is on.
              * @default image
@@ -1587,6 +1613,11 @@ export interface components {
              * @description Dashboard-only. `updateAvatar` needs a request/env context to pull the image into tenant storage, and the public route does not supply one, so sending this here is always `400 Portrait updates are not available on this route`. To change the portrait over this API, register the image with `POST /v1/assets` or `POST /v1/assets/remote` and PATCH the returned id as `sourceAssetId`, which is the swap lane and does work.
              */
             portraitUrl?: string;
+            anima?: {
+                /** Format: uri */
+                playerUrl: string;
+                characterId?: string;
+            } | null;
             sourceAssetId?: string;
             anchorTimeMs?: number;
             sourceReview?: {
@@ -2302,6 +2333,11 @@ export interface components {
                     provider: "local" | "gemini" | "openai";
                     model?: string | null;
                 } | null;
+                anima?: {
+                    /** Format: uri */
+                    playerUrl: string;
+                    characterId?: string;
+                };
                 createdAt: string;
                 updatedAt: string;
             }[];

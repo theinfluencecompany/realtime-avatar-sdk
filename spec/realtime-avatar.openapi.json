@@ -65,6 +65,14 @@
             "minLength": 1,
             "maxLength": 80
           },
+          "engine": {
+            "description": "Desired avatar engine capability (e.g. 'vidu_s3'). Resolves to ENGINE_PROFILES[engine].defaultPool when capacity_pool is not explicitly pinned.",
+            "type": "string",
+            "enum": [
+              "lipsync_trt",
+              "vidu_s3"
+            ]
+          },
           "mode": {
             "default": "avatar",
             "type": "string",
@@ -1972,6 +1980,33 @@
               "expiresAt"
             ],
             "additionalProperties": false
+          },
+          "anima": {
+            "readOnly": true,
+            "description": "Returned for Anima renderer sessions when the avatar has a configured player URL. Tells the SDK to mount the Anima surface and feed paired rta.mouth.v1 frames.",
+            "type": "object",
+            "properties": {
+              "player_url": {
+                "type": "string",
+                "maxLength": 2048,
+                "format": "uri"
+              },
+              "character_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "mouth": {
+                "default": "v1",
+                "type": "string",
+                "const": "v1"
+              }
+            },
+            "required": [
+              "player_url",
+              "mouth"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -3437,6 +3472,25 @@
               }
             ]
           },
+          "anima": {
+            "type": "object",
+            "properties": {
+              "playerUrl": {
+                "type": "string",
+                "maxLength": 2048,
+                "format": "uri"
+              },
+              "characterId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              }
+            },
+            "required": [
+              "playerUrl"
+            ],
+            "additionalProperties": false
+          },
           "createdAt": {
             "type": "string"
           },
@@ -3479,6 +3533,25 @@
               "anima"
             ],
             "description": "Defaults to video. anima allocates a ready avatar identity for voice sessions; the application owns the rig and the rendering. It requires defaultVoiceId or an explicit voice.voice selector; automatic casting is refused. Keep sourceKind image, omit sourceAssetId and motionPrompt, and omit modelId or use realtime-avatar-live-v1. No assets, clips, cache or manufacturing charge are created. Mint with mode voice; video rendering is refused. Session billing, authorization and external-LLM gates are unchanged."
+          },
+          "anima": {
+            "type": "object",
+            "properties": {
+              "playerUrl": {
+                "type": "string",
+                "maxLength": 2048,
+                "format": "uri"
+              },
+              "characterId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              }
+            },
+            "required": [
+              "playerUrl"
+            ],
+            "additionalProperties": false
           },
           "sourceKind": {
             "default": "image",
@@ -3782,6 +3855,32 @@
             "type": "string",
             "format": "uri",
             "description": "Dashboard-only. `updateAvatar` needs a request/env context to pull the image into tenant storage, and the public route does not supply one, so sending this here is always `400 Portrait updates are not available on this route`. To change the portrait over this API, register the image with `POST /v1/assets` or `POST /v1/assets/remote` and PATCH the returned id as `sourceAssetId`, which is the swap lane and does work."
+          },
+          "anima": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "playerUrl": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "format": "uri"
+                  },
+                  "characterId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "playerUrl"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sourceAssetId": {
             "type": "string",
@@ -7075,6 +7174,25 @@
                       "type": "null"
                     }
                   ]
+                },
+                "anima": {
+                  "type": "object",
+                  "properties": {
+                    "playerUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "format": "uri"
+                    },
+                    "characterId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    }
+                  },
+                  "required": [
+                    "playerUrl"
+                  ],
+                  "additionalProperties": false
                 },
                 "createdAt": {
                   "type": "string"
@@ -11247,6 +11365,11 @@
     "maxChunkBytes": 48000,
     "maxBufferedSamples": 48000
   },
+  "x-correlated-mouth-contract": {
+    "topic": "rta.mouth.v1",
+    "fps": 100,
+    "channels": 5
+  },
   "x-speech-stream-contract": {
     "maxAudioEventBytes": 16384,
     "maxSamples": 4320000,
@@ -11262,7 +11385,7 @@
   },
   "x-connection-history-contract": {
     "source": "/connection-history.contract.ts",
-    "sha256": "29065e487f83c0f8345f9efb1962638ad639ce79ec1f81ed29cf083a1c881eae"
+    "sha256": "b5e8a6b3d7bb18a207867df0160be57488b1a2f67db6b083b9cb65e977e05b6e"
   },
   "x-recording-contract": {
     "source": "/recording.contract.ts",
