@@ -69,7 +69,7 @@ const SPEECH_MISMATCH = "Speech response did not match the SDK contract";
 const MAX_SPEECH_RESPONSE_BYTES = 24 * 1024 * 1024;
 
 /** Must equal the version in package.json — a test asserts it, so drift fails CI. */
-export const SDK_VERSION = "0.44.0";
+export const SDK_VERSION = "0.45.0";
 
 
 
@@ -224,6 +224,7 @@ export class RealtimeAvatar {
       ...(grant.recording === undefined ? {} : { recording: grant.recording }),
       ...(grant.recording_mode === undefined ? {} : { recordingMode: grant.recording_mode }),
       ...(grant.recordings === undefined ? {} : { recordings: grant.recordings }),
+      ...(grant.anima === undefined ? {} : { anima: grant.anima }),
       sessionId: grant.session_id,
       roomName: grant.room_name,
       livekitUrl: grant.livekit_url,
@@ -349,6 +350,8 @@ export class RealtimeAvatar {
   async createAvatarFromImage(input: {
     displayName: string;
     imageUrl: string;
+    /** Choose `"video"` (default, full-motion video) or `"anima"` (platform-built live 2.5D rig on zero-GPU CPU calls). */
+    renderer?: "video" | "anima";
     motionPrompt?: string;
     voice?: unknown;
     settings?: Record<string, unknown>;
@@ -357,9 +360,10 @@ export class RealtimeAvatar {
     const asset = await this.createRemoteAsset({ kind: "image", remoteUrl: input.imageUrl });
     return this.createAvatar({
       displayName: input.displayName,
+      renderer: input.renderer,
       sourceKind: "image",
       sourceAssetId: asset.id,
-      motionPrompt: input.motionPrompt,
+      motionPrompt: input.renderer === "anima" ? undefined : input.motionPrompt,
       voice: input.voice,
       settings: input.settings,
       metadata: input.metadata,
@@ -389,10 +393,10 @@ export class RealtimeAvatar {
 
   async createAvatar(input: {
     displayName: string;
+    renderer?: "video" | "anima";
     sourceKind: "image" | "video";
     sourceAssetId: string;
-    /** Art direction for the generated resting loop. Image sources only — a video source
-     *  already IS the loop, and the platform ignores it there. */
+    /** Art direction for the generated resting loop. Image video sources only — ignored for video uploads and Anima rigs. */
     motionPrompt?: string;
     voice?: unknown;
     settings?: Record<string, unknown>;
@@ -403,6 +407,7 @@ export class RealtimeAvatar {
       sourceKind: input.sourceKind,
       sourceAssetId: input.sourceAssetId,
     };
+    if (input.renderer !== undefined) body.renderer = input.renderer;
     if (input.motionPrompt !== undefined) body.motionPrompt = input.motionPrompt;
     if (input.voice !== undefined) body.voice = input.voice;
     if (input.settings !== undefined) body.settings = input.settings;

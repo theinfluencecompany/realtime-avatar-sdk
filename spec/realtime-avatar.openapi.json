@@ -3532,7 +3532,7 @@
               "video",
               "anima"
             ],
-            "description": "Defaults to video. anima allocates a ready avatar identity for voice sessions; the application owns the rig and the rendering. It requires defaultVoiceId or an explicit voice.voice selector; automatic casting is refused. Keep sourceKind image, omit sourceAssetId and motionPrompt, and omit modelId or use realtime-avatar-live-v1. No assets, clips, cache or manufacturing charge are created. Mint with mode voice; video rendering is refused. Session billing, authorization and external-LLM gates are unchanged."
+            "description": "Defaults to video. Choose `anima` for a client-rendered 2.5D live rig driven by RTA voice + paired `rta.mouth.v1` on the CPU voice pool. Two creation modes are supported: (1) Platform-managed: pass a portrait `sourceAssetId` (voice optional — automatic casting works just like video); the platform builds the 2.5D rig in the background (`status: 'preprocessing'` → `'ready'`) and attaches the player URL automatically so `startCall()` works identically to video. (2) App-owned: omit `sourceAssetId`, supply `defaultVoiceId` or an explicit `voice.voice` selector, and optionally supply `anima: { playerUrl, characterId }`."
           },
           "anima": {
             "type": "object",

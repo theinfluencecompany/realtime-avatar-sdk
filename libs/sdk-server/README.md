@@ -12,7 +12,7 @@ Next.js, Express, Hono and TanStack Start, and React and React Native bindings.
   credit to build one avatar and try a call. No card.
 
 ```bash
-npm install --save-exact realtime-avatar@0.44.0
+npm install --save-exact realtime-avatar@0.45.0
 ```
 
 ```ts
@@ -546,8 +546,8 @@ rta.iterateRenders({ limit? })         // every render, paging handled
 rta.getRenderAccess(renderId)          // { id, url, expiresAt }; signed for an hour, renew when needed
 
 // avatars
-rta.createAnimaAvatar({ displayName, voice, settings?, metadata? })        // app-owned rig and rendering, explicit voice, no assets
-rta.createAvatarFromImage({ displayName, imageUrl, motionPrompt?, voice? })  // platform-rendered video
+rta.createAvatarFromImage({ displayName, imageUrl, renderer?, motionPrompt?, voice? }) // platform-built video (default) or Anima 2.5D rig
+rta.createAnimaAvatar({ displayName, voice, anima?, settings?, metadata? })            // app-owned Anima rig, explicit voice, no assets
 rta.createAvatarFromVideo({ displayName, videoUrl, voice? })                 // DEPRECATED — closed, 422
 rta.listAvatars()
 rta.getAvatar(avatarId)

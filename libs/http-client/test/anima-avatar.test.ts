@@ -116,6 +116,64 @@ test("legacy avatar reads preserve renderer and default old responses to video",
   }
 });
 
+test("createAvatarFromImage supports renderer='anima' identically to video without motionPrompt", async () => {
+  const requests: { url: string; body: unknown }[] = [];
+  const fetchImpl: typeof fetch = async (url, init) => {
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+    requests.push({ url: String(url), body });
+    if (String(url).endsWith("/assets/remote")) {
+      return Response.json({ id: "ast_portrait_1", kind: "image", publicUrl: "https://cdn.example/p.png", status: "ready" });
+    }
+    return Response.json({ ...avatar, sourceAssetId: "ast_portrait_1", status: "preprocessing" });
+  };
+  const client = new server.RealtimeAvatar({ apiKey: "test", fetch: fetchImpl });
+  const created = await client.createAvatarFromImage({
+    displayName: "Rin",
+    imageUrl: "https://example.com/rin.png",
+    renderer: "anima",
+    motionPrompt: "ignored for anima",
+  });
+  assert.equal(created.renderer, "anima");
+  assert.equal(created.status, "preprocessing");
+  assert.deepEqual(requests[1], {
+    url: "https://realtimeavatar.ai/api/v1/avatars",
+    body: {
+      displayName: "Rin",
+      renderer: "anima",
+      sourceKind: "image",
+      sourceAssetId: "ast_portrait_1",
+    },
+  });
+});
+
+test("startCall exposes grant.anima directly on CallConnection while preserving raw", async () => {
+  const grant = {
+    status: "ready",
+    session_id: "sess_anima_1",
+    room_name: "room_anima_1",
+    livekit_url: "wss://livekit.example.com",
+    participant_token: "tok",
+    participant_identity: "usr_1",
+    agent_name: "realtime-avatar-agent-voice",
+    capacity_pool: "voice",
+    reservation_expires_at: "2026-12-18T00:10:00Z",
+    max_sessions_per_gpu: 1,
+    anima: {
+      player_url: "https://paper-avatar-preview.zjudn2013.workers.dev/talk/engine/?character=rin&host=rta",
+      character_id: "rin",
+      mouth: "v1",
+    },
+  };
+  const fetchImpl: typeof fetch = async () => Response.json(grant);
+  const client = new server.RealtimeAvatar({ apiKey: "test", fetch: fetchImpl });
+  const call = await client.startCall({ avatarId: avatar.id });
+  assert.equal("queued" in call, false);
+  if (!("queued" in call)) {
+    assert.deepEqual(call.anima, grant.anima);
+    assert.deepEqual(call.raw, grant);
+  }
+});
+
 test("the retired live2d renderer name is refused, not aliased to anima", async () => {
   const fetchImpl: typeof fetch = async () => Response.json({ ...avatar, renderer: "live2d" });
   const client = new server.RealtimeAvatar({ apiKey: "test", fetch: fetchImpl });

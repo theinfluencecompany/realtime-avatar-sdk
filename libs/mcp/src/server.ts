@@ -13,7 +13,7 @@ import {
  * `test/server.test.ts` asserts the two stay equal; the equivalent constant in
  * `realtime-avatar` had that guard and this one did not, which is how it drifted.
  */
-export const MCP_VERSION = "0.44.0";
+export const MCP_VERSION = "0.45.0";
 
 /**
  * The Realtime Avatar MCP server.
@@ -105,9 +105,9 @@ export function createServer(options: CreateServerOptions): McpServer {
       description:
         "Every avatar on this account, with the id you pass to startCall. Call this before " +
         "writing code — avatar ids cannot be guessed. Callable means status 'ready' AND " +
-        "idleVideoStatus 'ready': the loop is attached. An avatar reads sourceKind 'video' " +
-        "once that happens, including the ones built from a single image — that is the " +
-        "normal end state, not a warning.",
+        "(idleVideoStatus 'ready' for video avatars, or status 'ready' for anima 2.5D avatars). " +
+        "A video avatar reads sourceKind 'video' once its loop lands, including ones built from " +
+        "a single image — that is the normal end state, not a warning.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -118,17 +118,19 @@ export function createServer(options: CreateServerOptions): McpServer {
       }
       const rows = avatars.map(
         (a) =>
-          `${a.id}  ${a.status.padEnd(13)} ${a.idleVideoStatus.padEnd(10)} ${a.displayName}`,
+          `${a.id}  ${a.renderer.padEnd(6)} ${a.status.padEnd(13)} ${a.idleVideoStatus.padEnd(10)} ${a.displayName}`,
       );
-      // Usable = ready WITH A LOOP ATTACHED. The old test was `sourceKind === "video"`,
-      // which happened to work only because an image-sourced avatar flips to `video` once
-      // its loop lands — it was reading the consequence, not the fact. `idleVideoStatus` is
-      // the fact, and it also distinguishes the three ways an avatar can be un-callable:
-      // still rendering (`queued`/`generating`), never had one (`none`), gave up (`failed`).
-      const usable = avatars.filter((a) => a.status === "ready" && a.idleVideoStatus === "ready");
+      // Video avatars are callable once status='ready' AND idleVideoStatus='ready' (the loop
+      // is attached). Anima 2.5D avatars manufacture no idle video (idleVideoStatus='none') and
+      // are callable as soon as status='ready'.
+      const usable = avatars.filter((a) =>
+        a.renderer === "anima"
+          ? a.status === "ready"
+          : a.status === "ready" && a.idleVideoStatus === "ready",
+      );
       return text(
-        `${avatars.length} avatar(s). ${usable.length} ready with a loop attached (usable for a live call).\n\n` +
-          `id                                    status        loop        name\n${rows.join("\n")}`,
+        `${avatars.length} avatar(s). ${usable.length} ready for a live call.\n\n` +
+          `id                                    render status        loop        name\n${rows.join("\n")}`,
       );
     },
   );
@@ -227,7 +229,7 @@ export function createServer(options: CreateServerOptions): McpServer {
         avatarId: z.string(),
         maxSeconds: z.number().int().min(1).max(300).default(60)
           .describe("Hard cap. Keep it small — this is billed."),
-        mode: z.enum(["voice", "avatar"]).optional().describe("'avatar' for video"),
+        mode: z.enum(["voice", "avatar"]).optional().describe("'avatar' for video or Anima 2.5D; 'voice' for audio-only"),
         endUserId: z.string().optional().describe("Tags the session so it shows on the bill"),
       },
       // Not destructive (it creates nothing you must undo), but it is emphatically not
@@ -400,26 +402,28 @@ export function createServer(options: CreateServerOptions): McpServer {
       title: "Create an avatar from one still image",
       description:
         "Build an avatar from a SINGLE still image — the shortest path, and the one to reach " +
-        "for by default. The platform generates the resting loop she idles in and a starter " +
-        "motion library rendered against her rest pose; no footage and no clip URLs are " +
-        "involved. 'motionPrompt' directs the resting loop and is the ONLY chance to direct " +
-        "it — no endpoint re-generates a loop after creation. Returns while she is still " +
+        "for by default. With renderer 'video' (default), the platform generates the resting " +
+        "loop she idles in and a starter motion library rendered against her rest pose. With " +
+        "renderer 'anima', the platform builds a live 2.5D Anima rig played client-side over " +
+        "zero-GPU CPU voice calls (startCall and <AvatarCall> work identically). 'motionPrompt' " +
+        "directs the video resting loop (ignored for anima). Returns while she is still " +
         "'preprocessing'; poll get_avatar.",
       inputSchema: {
         displayName: z.string(),
         imageUrl: z.string().url().describe("Publicly reachable still of the character, face in frame"),
+        renderer: z.enum(["video", "anima"]).optional()
+          .describe("'video' (default) for full-motion video or 'anima' for a client-rendered live 2.5D rig."),
         motionPrompt: z.string().max(1200).optional()
           .describe(
-            "Art direction for the generated resting loop. Describe a CLOSED arc that ends " +
-            "where it began, or the loop snaps every time it wraps — e.g. 'settles into " +
-            "frame, breathes gently, a slow blink'. Omit for the house default.",
+            "Art direction for the generated video resting loop (ignored for renderer 'anima'). " +
+            "Describe a CLOSED arc that ends where it began — e.g. 'settles into frame, breathes gently, a slow blink'.",
           ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    async ({ displayName, imageUrl, motionPrompt }) => {
-      const avatar = await rta.createAvatarFromImage({ displayName, imageUrl, motionPrompt });
-      return text(`Created ${avatar.id} (${avatar.status}). Poll get_avatar until it is ready.`);
+    async ({ displayName, imageUrl, renderer, motionPrompt }) => {
+      const avatar = await rta.createAvatarFromImage({ displayName, imageUrl, renderer, motionPrompt });
+      return text(`Created ${avatar.id} (${avatar.renderer}, ${avatar.status}). Poll get_avatar until it is ready.`);
     },
   );
 

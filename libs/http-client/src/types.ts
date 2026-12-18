@@ -272,6 +272,8 @@ export interface CallConnection {
   recording?: RecordingArtifact;
   recordingMode?: Grant["recording_mode"];
   recordings?: Grant["recordings"];
+  /** Present on Anima 2.5D renderer sessions: tells the client surface which player URL and character ID to mount. */
+  anima?: Grant["anima"];
   status: Grant["status"];
   sessionId: Grant["session_id"];
   roomName: Grant["room_name"];
@@ -379,6 +381,9 @@ export type Asset = Pick<Wire["Asset"], "id" | "kind"> & {
    */
   status: Wire["Asset"]["status"] | (string & {});
 };
+
+/** DERIVATION: avatar renderer union directly from the canonical OpenAPI schema. */
+export type AvatarRenderer = Wire["Avatar"]["renderer"];
 
 /** DERIVATION: the generated creation schema curates an explicit voice for an Anima avatar (app-owned rig and rendering). */
 export type CreateAnimaAvatarInput = z.input<typeof createAnimaAvatarInputSchema>;

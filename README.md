@@ -36,7 +36,7 @@ agents, [`realtime-avatar-mcp`](./libs/mcp).
 ## Quickstart
 
 ```bash
-npm install --save-exact realtime-avatar@0.44.0
+npm install --save-exact realtime-avatar@0.45.0
 ```
 
 Mount the route on your **server** (Next.js App Router shown). Your key never touches a browser.
@@ -145,7 +145,7 @@ a JavaScript dependency and introduces no native module.
 
 ## Packages
 
-**One.** `npm install --save-exact realtime-avatar@0.44.0` and you have the server client, the route adapters, the
+**One.** `npm install --save-exact realtime-avatar@0.45.0` and you have the server client, the route adapters, the
 React bindings and the browser helpers. Everything is a subpath, treeshaken per entry, so a
 server-only app still ships 18.8 KB with no React and no LiveKit in it.
 
@@ -408,8 +408,8 @@ rta.iterateRenders({ limit? })         // every render, paging handled
 rta.getRenderAccess(renderId)          // { id, url, expiresAt }; signed for an hour, renew when needed
 
 // avatars
-rta.createAnimaAvatar({ displayName, voice, settings?, metadata? })        // app-owned rig and rendering, explicit voice, no assets
-rta.createAvatarFromImage({ displayName, imageUrl, motionPrompt?, voice? })  // platform-rendered video
+rta.createAvatarFromImage({ displayName, imageUrl, renderer?, motionPrompt?, voice? }) // platform-built video (default) or Anima 2.5D rig
+rta.createAnimaAvatar({ displayName, voice, anima?, settings?, metadata? })            // app-owned Anima rig, explicit voice, no assets
 rta.createAvatarFromVideo({ displayName, videoUrl, voice? })                 // DEPRECATED — closed, 422
 rta.listAvatars()
 rta.getAvatar(avatarId)
