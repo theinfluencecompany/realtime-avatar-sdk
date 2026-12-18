@@ -16,7 +16,7 @@ import { connectionHistoryGrantSchema } from "../../http-client/src/generated/co
 import { transcriptionOptionsSchema, transcriptionWireSchema, transcriptionToWire } from "../../http-client/src/generated/transcription.ts";
 import { contentPolicySchema } from "../../http-client/src/generated/content-policy.ts";
 import { voiceErrorFrameSchema as contractVoiceErrorFrameSchema } from "../../http-client/src/generated/voice-error-frame.ts";
-import { externalLlmErrorFrameSchema } from "../../http-client/src/generated/correlated-audio.ts";
+import { animaSessionGrantSchema, externalLlmErrorFrameSchema } from "../../http-client/src/generated/correlated-audio.ts";
 import { externalPerformanceFrameSchema } from "../../http-client/src/generated/external-performance.ts";
 import {
   DEFAULT_FISH_TTS_MODEL,
@@ -405,6 +405,7 @@ export const liveKitSessionGrantSchema = z
     recording_mode: recordingModeSchema.optional(),
     recordings: z.array(recordingArtifactSchema).max(2).optional(),
     connection_history: connectionHistoryGrantSchema.optional(),
+    anima: animaSessionGrantSchema.optional(),
     status: z.literal("ready").default("ready"),
     session_id: z.string().min(1),
     room_name: z.string().min(1),

@@ -1571,6 +1571,7 @@ export function useSessionLifecycleRoomBridge(
   correlatedObserver.current = lifecycle.correlatedAudio;
   const correlatedEnabled =
     lifecycle.correlatedAudio !== undefined && attachCorrelatedAudio !== undefined;
+  const correlatedMouthEnabled = lifecycle.correlatedAudio?.onMouthFrame !== undefined;
   const correlatedSessionId = lifecycle.grant?.session_id;
   const startCorrelatedAudio = useCallback(async (): Promise<boolean> => {
     const player = correlatedRef.current;
@@ -1589,6 +1590,7 @@ export function useSessionLifecycleRoomBridge(
         setAudioPlayback?.(unblock ? "blocked" : "allowed");
         correlatedObserver.current?.onPlaybackBlocked?.(unblock);
       },
+      ...(correlatedMouthEnabled ? { onMouthFrame: frame => correlatedObserver.current?.onMouthFrame?.(frame) } : {}),
     });
     correlatedRef.current = player;
     return () => {
@@ -1596,7 +1598,7 @@ export function useSessionLifecycleRoomBridge(
       void player.dispose();
       setAudioPlayback?.("unknown");
     };
-  }, [room, assistant.agent, attachCorrelatedAudio, correlatedEnabled, correlatedSessionId, roomMatchesGrant, setAudioPlayback]);
+  }, [room, assistant.agent, attachCorrelatedAudio, correlatedEnabled, correlatedMouthEnabled, correlatedSessionId, roomMatchesGrant, setAudioPlayback]);
   useCallMedia(room, {
     setMicrophoneFacts,
     setAudioPlayback: correlatedEnabled ? undefined : setAudioPlayback,

@@ -69,7 +69,7 @@ const SPEECH_MISMATCH = "Speech response did not match the SDK contract";
 const MAX_SPEECH_RESPONSE_BYTES = 24 * 1024 * 1024;
 
 /** Must equal the version in package.json — a test asserts it, so drift fails CI. */
-export const SDK_VERSION = "0.43.0";
+export const SDK_VERSION = "0.44.0";
 
 
 
@@ -1037,6 +1037,7 @@ function toAvatar(raw: unknown): Avatar {
     // `setLoop` has NO way to distinguish "still rendering" from "gave up", and waits
     // forever. queued → generating → ready | failed.
     idleVideoStatus: (a.idleVideoStatus as Avatar["idleVideoStatus"]) ?? "none",
+    ...(a.anima !== undefined ? { anima: avatarResponseSchema.shape.anima.parse(a.anima) } : {}),
   };
 }
 

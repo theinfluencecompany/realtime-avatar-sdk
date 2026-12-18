@@ -396,6 +396,7 @@ export type Avatar = Pick<
   | "sourceAssetId"
   | "error"
   | "idleVideoStatus"
+  | "anima"
 >;
 
 /**
@@ -407,7 +408,7 @@ export type Avatar = Pick<
  * alongside any other field, so folding them in would let this type spell a request that can
  * only ever 422. They get their own methods — `swapSource` and `retimeAnchor`.
  */
-export type AvatarUpdate = Pick<Wire["UpdateAvatarRequest"], "displayName" | "defaultVoiceId">;
+export type AvatarUpdate = Pick<Wire["UpdateAvatarRequest"], "displayName" | "defaultVoiceId" | "anima">;
 
 /**
  * Re-shoot the character: `sourceAssetId` becomes the avatar's new resting loop, and the
