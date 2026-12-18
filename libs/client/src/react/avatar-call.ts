@@ -336,6 +336,11 @@ export function useAvatarCall(props: AvatarCallProps): { call: AvatarCallHandle;
     ? session
     : { ...session, correlatedAudio: effectiveCorrelatedAudio };
 
+  useEffect(() => {
+    if (!animaGrant) return;
+    animaBridge.pushBehavior(session.behavior, session.turn);
+  }, [animaGrant, animaBridge, session.behavior, session.turn]);
+
   const surfaceOverlay = overlay === null && unlock === null ? null : createElement(Fragment, null, overlay, unlock);
 
   const view = createElement(

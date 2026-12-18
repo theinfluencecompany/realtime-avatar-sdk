@@ -36,7 +36,7 @@ agents, [`realtime-avatar-mcp`](./libs/mcp).
 ## Quickstart
 
 ```bash
-npm install --save-exact realtime-avatar@0.45.0
+npm install --save-exact realtime-avatar@0.46.0
 ```
 
 Mount the route on your **server** (Next.js App Router shown). Your key never touches a browser.
@@ -145,7 +145,7 @@ a JavaScript dependency and introduces no native module.
 
 ## Packages
 
-**One.** `npm install --save-exact realtime-avatar@0.45.0` and you have the server client, the route adapters, the
+**One.** `npm install --save-exact realtime-avatar@0.46.0` and you have the server client, the route adapters, the
 React bindings and the browser helpers. Everything is a subpath, treeshaken per entry, so a
 server-only app still ships 18.8 KB with no React and no LiveKit in it.
 
@@ -409,7 +409,7 @@ rta.getRenderAccess(renderId)          // { id, url, expiresAt }; signed for an 
 
 // avatars
 rta.createAvatar({ displayName, imageUrl, motionPrompt?, voice? })                             // video avatar from one portrait image (default)
-rta.createAvatar({ displayName, renderer: "anima", voice, anima?: { playerUrl, characterId?, body?: "rig" | "video" } })  // interactive 2.5D Anima avatar
+rta.createAvatar({ displayName, renderer: "anima", voice, motionPrompt?, anima?: { playerUrl?, characterId?, body?: "rig" | "video", clips?, idle?, on?, actions? } })  // interactive 2.5D Anima avatar
 rta.createAnimaAvatar({ displayName, voice, anima?, settings?, metadata? })                    // legacy alias for createAvatar({ renderer: "anima", ... })
 rta.createAvatarFromImage({ displayName, imageUrl, motionPrompt?, voice? })                    // legacy alias for createAvatar({ imageUrl, ... })
 rta.createAvatarFromVideo({ displayName, videoUrl, voice? })                                   // DEPRECATED — closed, 422
@@ -460,36 +460,49 @@ const videoAvatar = await rta.createAvatar({
   motionPrompt: "settles into frame, breathes gently, a slow blink",
 });
 
-// 2. Interactive 2.5D Anima avatar (rig or video body)
+// 2. Interactive 2.5D Anima avatar (rig or video body — video body shares video avatar motionPrompt + clips)
 const animaAvatar = await rta.createAvatar({
   displayName: "Yinfeng",
   renderer: "anima",
   voice: { provider: "fish", voice_id: "your-provider-voice-id", model: "s2-pro" },
+  motionPrompt: "gentle natural breathing, relaxed shoulders, subtle fabric motion",
   anima: {
     playerUrl: "https://anima.example.com/talk/engine/?character=yinfeng&host=rta",
     characterId: "yinfeng",
     body: "video", // "rig" (full 2.5D rig) | "video" (stacked-alpha video body + rig head)
+    clips: {
+      listen_nod: { source: { motionPrompt: "softly leans in with an attentive nod", durationSeconds: 5 } },
+      wave_hi: { source: { motionPrompt: "raises one hand to wave warmly, then lowers to rest", durationSeconds: 5 } },
+    },
+    on: { userSpeechStarted: { clips: ["listen_nod"] } },
+    actions: {
+      wave: { description: "Warm greeting wave", clips: ["wave_hi"] },
+    },
   },
   metadata: { characterId: "yinfeng" },
 });
-// Start a call the exact same way — <AvatarCall /> auto-renders Anima when grant.anima is present.
+// Start a call the exact same way — <AvatarCall /> auto-renders Anima and bridges mouth, state, and body clips.
 const call = await rta.startCall({ avatarId: animaAvatar.id, mode: "avatar" });
 ```
 
 `rta.createAvatar(...)` is the single converged creation entry point across both video and Anima
 renderers (`createAvatarFromImage` and `createAnimaAvatar` remain as legacy aliases delegating to
 it). For `renderer: "anima"`, the SDK validates input before network I/O (`sourceAssetId`,
-`imageUrl`, `motionPrompt`, invalid `anima.body`, `characterId` without `playerUrl`, and automatic
-voice descriptions reject with `ZodError`), sends strict `anima: { playerUrl, characterId? }` when
-`playerUrl` is provided, and stores `anima.body` (`"rig"` | `"video"`) in `settings.anima.body`.
-`startCall` also exposes typed `call.anima` when the platform returns `grant.anima` while keeping
-`call.raw` untouched for browser relay.
+`imageUrl`, invalid `anima.body`, `characterId` without `playerUrl`, `motionPrompt` or clip fields
+when `anima.body !== "video"`, malformed clip libraries, and automatic voice descriptions reject with
+`ZodError`), sends strict `anima: { playerUrl, characterId? }` when `playerUrl` is provided, and
+stores `anima.body` (`"rig"` | `"video"`), optional video-body `motionPrompt`, and validated clip
+library `motion` (`clips` / `idle` / `on` / `actions`, sharing `clipLibraryDeclarationSchema` with
+video avatars) under `settings.anima`. `startCall` also exposes typed `call.anima` when the
+platform returns `grant.anima` while keeping `call.raw` untouched for browser relay, and
+`<AvatarCall />` automatically forwards `rta.mouth.v1`, conversation states (`listening` /
+`thinking` / `idle`), and directive video-body clips to the Anima player.
 
-`CreateAvatarInput`, `CreateAnimaAvatarInput`, `AnimaBodyMode`, `ANIMA_BODY_MODES`, and the
-complete returned `RegisteredAvatar` derive from generated platform schemas. The response is
-validated once; malformed successful responses throw `RealtimeAvatarError` without exposing the
-rejected body. Existing avatar reads retain `renderer`, defaulting to `"video"` only when an older
-platform omits it.
+`CreateAvatarInput`, `CreateAnimaAvatarInput`, `AnimaBodyMode`, `AnimaVideoBodyMotion`,
+`ANIMA_BODY_MODES`, and the complete returned `RegisteredAvatar` derive from generated platform
+schemas. The response is validated once; malformed successful responses throw `RealtimeAvatarError`
+without exposing the rejected body. Existing avatar reads retain `renderer`, defaulting to
+`"video"` only when an older platform omits it.
 
 `renderer: "anima"` replaced `live2d` in 0.38.0 with no alias: the platform refuses `live2d` and
 SDK 0.37.0 and earlier cannot parse an `anima` avatar, so upgrade once the platform serves `anima`.

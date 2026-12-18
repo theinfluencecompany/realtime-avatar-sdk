@@ -103,3 +103,62 @@ test("AnimaPlayerBridge posts frame on ready, opens/streams/closes speech uttera
   assert.equal(sent.at(-2)?.msg.utteranceId, "u2");
   assert.equal(sent.at(-1)?.msg.type, "interrupt");
 });
+
+test("AnimaPlayerBridge forwards conversation states and directive video-body clips without cutting active speech", () => {
+  const sent: Record<string, unknown>[] = [];
+  const bridge = new AnimaPlayerBridge();
+  bridge.configure(
+    {
+      postMessage(msg) {
+        sent.push(msg as Record<string, unknown>);
+      },
+    },
+    "https://anima.example.com",
+    "yinfeng",
+  );
+
+  // State arriving before ready is remembered and flushed once ready; action clips before ready are ignored
+  bridge.pushBehavior(null, "listening");
+  bridge.playBodyClip("wave_hi");
+  assert.equal(sent.length, 0);
+
+  bridge.markReady();
+  assert.deepEqual(
+    sent.map((m) => m.type),
+    ["theme", "frame", "presence", "follow", "state"],
+  );
+  assert.equal(sent.at(-1)?.state, "listening");
+
+  // Duplicate state is skipped; thinking transitions cleanly
+  bridge.pushBehavior({ state: "listening", clipId: "listen_nod", trigger: "listen", loop: false, prevClipId: "primary" }, "listening");
+  assert.equal(sent.length, 5);
+  bridge.pushBehavior(null, "thinking");
+  assert.equal(sent.length, 6);
+  assert.deepEqual(sent.at(-1), { channel: "avatar-player", character: "yinfeng", type: "state", state: "thinking" });
+
+  // Directive action clip posts body-clip by stable clip id, dedupes, and re-arms after returning to primary
+  bridge.pushBehavior({ state: "wave", clipId: "wave_hi", trigger: "directive", loop: false, prevClipId: "primary" }, "quiet");
+  assert.equal(sent.at(-2)?.type, "state");
+  assert.equal(sent.at(-2)?.state, "idle");
+  assert.deepEqual(sent.at(-1), { channel: "avatar-player", character: "yinfeng", type: "body-clip", id: "wave_hi" });
+
+  const countAfterWave = sent.length;
+  bridge.pushBehavior({ state: "wave", clipId: "wave_hi", trigger: "directive", loop: false, prevClipId: "primary" }, "quiet");
+  assert.equal(sent.length, countAfterWave);
+
+  bridge.pushBehavior({ state: "idle", clipId: "primary", trigger: "idle", loop: true, prevClipId: "wave_hi" }, "quiet");
+  bridge.pushBehavior({ state: "wave", clipId: "wave_hi", trigger: "directive", loop: false, prevClipId: "primary" }, "quiet");
+  assert.deepEqual(sent.at(-1), { channel: "avatar-player", character: "yinfeng", type: "body-clip", id: "wave_hi" });
+
+  // Idle state during active speech is deferred until SPEECH_ENDED so it never cuts speech short
+  bridge.pushMouth({ utteranceId: "u3", elapsedMs: 10, open: 0.6, jaw: 0.5, spread: 0.1, tuck: 0, press: 0, speaking: true });
+  const countSpeaking = sent.length;
+  bridge.pushState("idle");
+  assert.equal(sent.length, countSpeaking);
+
+  bridge.pushMouth({ utteranceId: "u3", elapsedMs: 30, open: 0, jaw: 0, spread: 0, tuck: 0, press: 0, speaking: false });
+  assert.deepEqual(
+    sent.slice(countSpeaking).map((m) => (m.type === "state" ? `state:${m.state}` : m.type)),
+    ["mouth", "SPEECH_ENDED", "state:idle"],
+  );
+});

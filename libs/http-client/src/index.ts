@@ -33,6 +33,7 @@ export type {
   AssetKind,
   AnimaBodyMode,
   AnimaCreateSpec,
+  AnimaVideoBodyMotion,
   Avatar,
   AvatarRenderer,
   CreateAnimaAvatarInput,

@@ -11,7 +11,7 @@ import {
 } from "./retry.ts";
 import { z } from "zod";
 import { RealtimeAvatarError, RealtimeAvatarHttpError, isRequestId } from "./errors.ts";
-import { clipLibraryResponseSchema, clipLibraryUpdateSchema } from "./generated/clip-library-schema.ts";
+import { clipLibraryDeclarationSchema, clipLibraryResponseSchema, clipLibraryUpdateSchema } from "./generated/clip-library-schema.ts";
 import { avatarResponseSchema, createAnimaAvatarInputSchema } from "./generated/avatar.ts";
 import { recordingModeSchema, recordingArtifactSchema, listRecordingsQuerySchema, listRecordingsResponseSchema, recordingAccessResponseSchema } from "./generated/recording.ts";
 import { renderSchema, listRendersQuerySchema, listRendersResponseSchema, renderAccessResponseSchema } from "./generated/render.ts";
@@ -27,6 +27,7 @@ import { externalLlmToWire } from "./generated/external-llm.ts";
 import { listUsageSessionsResponseSchema, toSessionsPage } from "./generated/usage-sessions.ts";
 import {
   ANIMA_BODY_MODES,
+  type AnimaVideoBodyMotion,
   type Asset,
   type ListSessionsOptions,
   type UsageSession,
@@ -66,18 +67,60 @@ import {
 } from "./types.ts";
 
 const animaBodyModeSchema = z.enum(ANIMA_BODY_MODES);
+const animaMotionPromptSchema = z.string().trim().min(1).max(1200);
 const wireAnimaShape = createAnimaAvatarInputSchema.shape.anima.unwrap().shape;
-const animaCreateSpecSchema = z.union([
-  z.strictObject({ ...wireAnimaShape, body: animaBodyModeSchema.optional() }),
-  z.strictObject({ body: animaBodyModeSchema }),
-]);
+const animaSpecRawSchema = z.strictObject({
+  playerUrl: wireAnimaShape.playerUrl.optional(),
+  characterId: wireAnimaShape.characterId,
+  body: animaBodyModeSchema.optional(),
+  clips: z.unknown().optional(),
+  idle: z.unknown().optional(),
+  on: z.unknown().optional(),
+  actions: z.unknown().optional(),
+});
 const createAnimaUnifiedInputSchema = z.strictObject({
   displayName: createAnimaAvatarInputSchema.shape.displayName,
   renderer: z.literal("anima"),
   settings: createAnimaAvatarInputSchema.shape.settings,
   metadata: createAnimaAvatarInputSchema.shape.metadata,
-  anima: animaCreateSpecSchema.optional(),
+  anima: animaSpecRawSchema.optional(),
+  motionPrompt: animaMotionPromptSchema.optional(),
   voice: createAnimaAvatarInputSchema.shape.voice,
+}).superRefine((input, ctx) => {
+  const anima = input.anima;
+  if (anima !== undefined) {
+    if (anima.characterId !== undefined && anima.playerUrl === undefined) {
+      ctx.addIssue({ code: "custom", path: ["anima", "characterId"], message: "characterId requires playerUrl" });
+    }
+    if (anima.playerUrl === undefined && anima.body === undefined) {
+      ctx.addIssue({ code: "custom", path: ["anima"], message: "anima requires playerUrl or body" });
+    }
+  }
+  const isVideoBody = anima?.body === "video";
+  if (input.motionPrompt !== undefined && !isVideoBody) {
+    ctx.addIssue({ code: "custom", path: ["motionPrompt"], message: 'motionPrompt is only supported when anima.body is "video"' });
+  }
+  const hasMotionFields = anima !== undefined && (
+    anima.clips !== undefined || anima.idle !== undefined || anima.on !== undefined || anima.actions !== undefined
+  );
+  if (hasMotionFields && !isVideoBody) {
+    ctx.addIssue({ code: "custom", path: ["anima"], message: 'clips, idle, on, and actions are only supported when anima.body is "video"' });
+    return;
+  }
+  if (hasMotionFields && anima !== undefined) {
+    const checked = clipLibraryDeclarationSchema.safeParse({
+      expectedRevision: 0,
+      clips: anima.clips,
+      ...(anima.idle !== undefined ? { idle: anima.idle } : {}),
+      ...(anima.on !== undefined ? { on: anima.on } : {}),
+      ...(anima.actions !== undefined ? { actions: anima.actions } : {}),
+    });
+    if (!checked.success) {
+      for (const issue of checked.error.issues) {
+        ctx.addIssue({ code: "custom", path: ["anima", ...issue.path], message: issue.message });
+      }
+    }
+  }
 });
 
 const DEFAULT_BASE_URL = "https://realtimeavatar.ai/api/v1";
@@ -88,7 +131,7 @@ const SPEECH_MISMATCH = "Speech response did not match the SDK contract";
 const MAX_SPEECH_RESPONSE_BYTES = 24 * 1024 * 1024;
 
 /** Must equal the version in package.json — a test asserts it, so drift fails CI. */
-export const SDK_VERSION = "0.45.0";
+export const SDK_VERSION = "0.46.0";
 
 
 
@@ -386,25 +429,46 @@ export class RealtimeAvatar {
    * - **Video (`renderer?: "video"`)**: pass `imageUrl` (or a pre-created `sourceKind` + `sourceAssetId`)
    *   and optional `motionPrompt`. Returns while `preprocessing`; poll {@link getAvatar}.
    * - **Anima (`renderer: "anima"`)**: pass an explicit `voice` and optional `anima`
-   *   (`{ playerUrl, characterId?, body?: "rig" | "video" }` or `{ body: "rig" | "video" }`).
-   *   Returns immediately as `ready`, validated against the full avatar contract.
+   *   (`body?: "rig"` or `body: "video"`). When `anima.body === "video"`, you may also pass
+   *   top-level `motionPrompt` (resting video-body loop) and `anima.clips` / `idle` / `on` / `actions`
+   *   using the same clip-library contract as video avatars. Returns immediately as `ready`,
+   *   validated against the full avatar contract.
    */
   async createAvatar(input: CreateAnimaAvatarUnifiedInput): Promise<RegisteredAvatar>;
   async createAvatar(input: CreateVideoAvatarInput): Promise<Avatar>;
   async createAvatar(input: CreateAvatarInput): Promise<Avatar>;
   async createAvatar(input: CreateAvatarInput): Promise<Avatar | RegisteredAvatar> {
     if (input.renderer === "anima") {
-      const { voice, anima, settings, ...identity } = createAnimaUnifiedInputSchema.parse(input);
-      const wireAnima = anima && "playerUrl" in anima && anima.playerUrl !== undefined
+      const { voice, anima, settings, motionPrompt, ...identity } = createAnimaUnifiedInputSchema.parse(input);
+      const wireAnima = anima?.playerUrl !== undefined
         ? {
             playerUrl: anima.playerUrl,
             ...(anima.characterId !== undefined ? { characterId: anima.characterId } : {}),
           }
         : undefined;
+      let parsedMotion: AnimaVideoBodyMotion | undefined;
+      if (anima?.body === "video" && anima.clips !== undefined) {
+        const { expectedRevision: _expectedRevision, ...motion } = clipLibraryDeclarationSchema.parse({
+          expectedRevision: 0,
+          clips: anima.clips,
+          ...(anima.idle !== undefined ? { idle: anima.idle } : {}),
+          ...(anima.on !== undefined ? { on: anima.on } : {}),
+          ...(anima.actions !== undefined ? { actions: anima.actions } : {}),
+        });
+        parsedMotion = motion;
+      }
       let mergedSettings = settings;
       if (anima?.body !== undefined) {
         const existingAnima = settings && isRecord(settings.anima) ? settings.anima : {};
-        mergedSettings = { ...settings, anima: { ...existingAnima, body: anima.body } };
+        mergedSettings = {
+          ...settings,
+          anima: {
+            ...existingAnima,
+            body: anima.body,
+            ...(motionPrompt !== undefined ? { motionPrompt } : {}),
+            ...(parsedMotion !== undefined ? { motion: parsedMotion } : {}),
+          },
+        };
       }
       const body: Omit<components["schemas"]["CreateAvatarRequest"], "settings" | "metadata"> &
         Partial<Pick<components["schemas"]["CreateAvatarRequest"], "settings" | "metadata">> = {

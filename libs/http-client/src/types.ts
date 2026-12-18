@@ -399,13 +399,38 @@ export type AvatarRenderer = Wire["Avatar"]["renderer"];
 export type ExplicitAvatarVoice = z.input<typeof explicitAvatarVoiceSchema>;
 
 /**
+ * Motion library declaration for an Anima video body (`anima.body === "video"`).
+ * Reuses the exact same `clips` / `idle` / `on` / `actions` contract as video avatars (`setClipLibrary`),
+ * without `expectedRevision` because avatar creation has no prior revision.
+ */
+export type AnimaVideoBodyMotion = Omit<Wire["PutAvatarClipsRequest"], "expectedRevision">;
+
+type AnimaPlayerAnchor =
+  | NonNullable<Wire["CreateAvatarRequest"]["anima"]>
+  | { playerUrl?: never; characterId?: never };
+
+type NoAnimaVideoBodyMotion = {
+  clips?: never;
+  idle?: never;
+  on?: never;
+  actions?: never;
+};
+
+/**
+ * DERIVATION: combines the wire's `CreateAvatarRequest["anima"]` with SDK-owned `body` (`"rig"` | `"video"`)
+ * and reuses `AnimaVideoBodyMotion` (`PutAvatarClipsRequest` without `expectedRevision`) on the `"video"` arm only,
+ * making rig-with-video-clips unrepresentable at compile time.
+ *
  * Anima character descriptor passed to `createAvatar({ renderer: "anima", ... })`.
  * Either attach a hosted Anima player (`playerUrl`, optional `characterId`, optional `body`),
  * or declare `body` (`"rig"` | `"video"`) ahead of attaching `playerUrl` via `updateAvatar`.
+ * When `body: "video"`, you may also declare `clips` / `idle` / `on` / `actions` using the
+ * same motion library contract as video avatars.
  */
 export type AnimaCreateSpec =
-  | (NonNullable<Wire["CreateAvatarRequest"]["anima"]> & { body?: AnimaBodyMode })
-  | { playerUrl?: never; characterId?: never; body: AnimaBodyMode };
+  | (NonNullable<Wire["CreateAvatarRequest"]["anima"]> & { body?: Extract<AnimaBodyMode, "rig"> } & NoAnimaVideoBodyMotion)
+  | ({ playerUrl?: never; characterId?: never; body: Extract<AnimaBodyMode, "rig"> } & NoAnimaVideoBodyMotion)
+  | (AnimaPlayerAnchor & { body: Extract<AnimaBodyMode, "video"> } & (AnimaVideoBodyMotion | NoAnimaVideoBodyMotion));
 
 /** DERIVATION: the generated creation schema curates an explicit voice for an Anima avatar (app-owned rig and rendering). */
 export type CreateAnimaAvatarInput = z.input<typeof createAnimaAvatarInputSchema>;
@@ -445,12 +470,21 @@ export type CreateVideoAvatarInput =
 
 /**
  * DERIVATION: extends `CreateAnimaAvatarInput` with the `"anima"` renderer discriminant and `AnimaCreateSpec`
- * (including `body?: "rig" | "video"`) for the converged `createAvatar` entry point.
+ * (`body?: "rig"` vs `body: "video"`). Top-level `motionPrompt` (resting video-body loop prompt) is accepted
+ * on the `body: "video"` arm — matching video avatars — and forbidden on rig avatars.
  */
-export type CreateAnimaAvatarUnifiedInput = Omit<CreateAnimaAvatarInput, "anima"> & {
-  renderer: Extract<Wire["Avatar"]["renderer"], "anima">;
-  anima?: AnimaCreateSpec;
-};
+export type CreateAnimaAvatarUnifiedInput =
+  | (Omit<CreateAnimaAvatarInput, "anima"> & {
+      renderer: Extract<Wire["Avatar"]["renderer"], "anima">;
+      anima?: Extract<AnimaCreateSpec, { body?: "rig" }>;
+      motionPrompt?: never;
+    })
+  | (Omit<CreateAnimaAvatarInput, "anima"> & {
+      renderer: Extract<Wire["Avatar"]["renderer"], "anima">;
+      anima: Extract<AnimaCreateSpec, { body: "video" }>;
+      /** Art direction for the Anima video body's resting loop (same contract as video avatars). */
+      motionPrompt?: Wire["CreateAvatarRequest"]["motionPrompt"];
+    });
 
 /**
  * DERIVATION: transitive union of {@link CreateVideoAvatarInput} and {@link CreateAnimaAvatarUnifiedInput},

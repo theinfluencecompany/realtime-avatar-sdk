@@ -169,28 +169,85 @@ test("unified createAvatar supports video from imageUrl through one method", asy
   ]);
 });
 
-test("unified createAvatar supports Anima with body mode ('rig' | 'video') while keeping wire anima strict", async () => {
+test("unified createAvatar supports Anima video body with motionPrompt and clip library while keeping wire anima strict", async () => {
   const playerUrl = "https://anima.example.com/talk/engine/?character=yinfeng";
   const { client, requests } = mock({ ...avatar, anima: { playerUrl, characterId: "yinfeng" } });
 
-  const withVideoBody = await client.createAvatar({
+  const withVideoBodyMotion = await client.createAvatar({
     displayName: "Yinfeng",
     renderer: "anima",
     voice,
-    anima: { playerUrl, characterId: "yinfeng", body: "video" },
+    motionPrompt: "  gentle natural breathing, relaxed shoulders  ",
+    anima: {
+      playerUrl,
+      characterId: "yinfeng",
+      body: "video",
+      clips: {
+        listen_nod: { source: { motionPrompt: "  attentive slow nod  ", durationSeconds: 5 } },
+        wave_hi: { source: { motionPrompt: "raises one hand to wave warmly, then lowers back to rest", durationSeconds: 6 } },
+        idle_sway: { source: { assetId: "ast_body_sway" } },
+      },
+      idle: { clips: ["idle_sway"], weight: 0.4 },
+      on: { userSpeechStarted: { clips: ["listen_nod"] } },
+      actions: {
+        wave: { description: "  Warm greeting wave  ", clips: ["wave_hi"] },
+      },
+    },
     settings: { locale: "zh", anima: { custom: true } },
     metadata: { characterId: "yinfeng" },
   });
-  assert.deepEqual(withVideoBody.anima, { playerUrl, characterId: "yinfeng" });
+  assert.deepEqual(withVideoBodyMotion.anima, { playerUrl, characterId: "yinfeng" });
   assert.deepEqual(requests[0]?.body, {
     displayName: "Yinfeng",
     renderer: "anima",
     sourceKind: "image",
     voice: { voice },
     anima: { playerUrl, characterId: "yinfeng" },
-    settings: { locale: "zh", anima: { custom: true, body: "video" } },
+    settings: {
+      locale: "zh",
+      anima: {
+        custom: true,
+        body: "video",
+        motionPrompt: "gentle natural breathing, relaxed shoulders",
+        motion: {
+          clips: {
+            listen_nod: { source: { motionPrompt: "attentive slow nod", durationSeconds: 5 } },
+            wave_hi: { source: { motionPrompt: "raises one hand to wave warmly, then lowers back to rest", durationSeconds: 6 } },
+            idle_sway: { source: { assetId: "ast_body_sway" } },
+          },
+          idle: { clips: ["idle_sway"], weight: 0.4 },
+          on: { userSpeechStarted: { clips: ["listen_nod"] } },
+          actions: {
+            wave: { description: "Warm greeting wave", clips: ["wave_hi"] },
+          },
+        },
+      },
+    },
     metadata: { characterId: "yinfeng" },
   });
+
+  const videoBodyPromptOnly = await client.createAvatar({
+    displayName: "Yinfeng Draft",
+    renderer: "anima",
+    voice,
+    motionPrompt: "calm resting posture, soft breathing",
+    anima: { body: "video" },
+  });
+  assert.equal(videoBodyPromptOnly.renderer, "anima");
+  assert.deepEqual(requests[1]?.body, {
+    displayName: "Yinfeng Draft",
+    renderer: "anima",
+    sourceKind: "image",
+    voice: { voice },
+    settings: {
+      anima: {
+        body: "video",
+        motionPrompt: "calm resting posture, soft breathing",
+      },
+    },
+  });
+  assert.equal("anima" in (requests[1]?.body as Record<string, unknown>), false);
+  assert.equal("motionPrompt" in (requests[1]?.body as Record<string, unknown>), false);
 
   const withRigBodyOnly = await client.createAvatar({
     displayName: "Rin",
@@ -199,25 +256,67 @@ test("unified createAvatar supports Anima with body mode ('rig' | 'video') while
     anima: { body: "rig" },
   });
   assert.equal(withRigBodyOnly.renderer, "anima");
-  assert.deepEqual(requests[1]?.body, {
+  assert.deepEqual(requests[2]?.body, {
     displayName: "Rin",
     renderer: "anima",
     sourceKind: "image",
     voice: { voice },
     settings: { anima: { body: "rig" } },
   });
-  assert.equal("anima" in (requests[1]?.body as Record<string, unknown>), false);
+  assert.equal("anima" in (requests[2]?.body as Record<string, unknown>), false);
 });
 
-test("unified createAvatar rejects invalid Anima body modes, characterId without playerUrl, retired renderers, and cross-renderer fields before network I/O", async () => {
+test("unified createAvatar rejects invalid Anima body modes, rig motion prompts/clips, broken clip libraries, and cross-renderer fields before network I/O", async () => {
   const { client, requests } = mock();
+  const protoClips = JSON.parse('{"__proto__":{"source":{"motionPrompt":"gentle sway"}}}');
   for (const invalid of [
     { displayName: "Rin", renderer: "anima", voice, anima: { body: "3d" } },
     { displayName: "Rin", renderer: "anima", voice, anima: { characterId: "yinfeng" } },
+    { displayName: "Rin", renderer: "anima", voice, anima: { characterId: "yinfeng", body: "video" } },
     { displayName: "Rin", renderer: "anima", voice, anima: {} },
     { displayName: "Rin", renderer: "anima", voice, imageUrl: "https://example.com/rin.png" },
     { displayName: "Rin", renderer: "anima", voice, sourceAssetId: "ast_1", sourceKind: "image" },
     { displayName: "Rin", renderer: "anima", voice, motionPrompt: "blink" },
+    { displayName: "Rin", renderer: "anima", voice, motionPrompt: "blink", anima: { body: "rig" } },
+    { displayName: "Rin", renderer: "anima", voice, motionPrompt: "   ", anima: { body: "video" } },
+    {
+      displayName: "Rin",
+      renderer: "anima",
+      voice,
+      anima: { body: "rig", clips: { wave: { source: { motionPrompt: "waves" } } } },
+    },
+    {
+      displayName: "Rin",
+      renderer: "anima",
+      voice,
+      anima: { body: "video", actions: { wave: { description: "wave", clips: ["wave"] } } },
+    },
+    {
+      displayName: "Rin",
+      renderer: "anima",
+      voice,
+      anima: { body: "video", clips: { primary: { source: { motionPrompt: "idle" } } } },
+    },
+    {
+      displayName: "Rin",
+      renderer: "anima",
+      voice,
+      anima: {
+        body: "video",
+        clips: { wave: { source: { motionPrompt: "waves", durationSeconds: 12 } } },
+      },
+    },
+    {
+      displayName: "Rin",
+      renderer: "anima",
+      voice,
+      anima: {
+        body: "video",
+        clips: { wave: { source: { motionPrompt: "waves" } } },
+        actions: { greet: { description: "greet", clips: ["missing_clip"] } },
+      },
+    },
+    { displayName: "Rin", renderer: "anima", voice, anima: { body: "video", clips: protoClips } },
     { displayName: "Rin", renderer: "live2d", imageUrl: "https://example.com/rin.png" },
   ]) {
     // @ts-expect-error runtime refusal of malformed unified inputs
