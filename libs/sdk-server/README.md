@@ -12,7 +12,7 @@ Next.js, Express, Hono and TanStack Start, and React and React Native bindings.
   credit to build one avatar and try a call. No card.
 
 ```bash
-npm install --save-exact realtime-avatar@0.45.0
+npm install --save-exact realtime-avatar@0.46.0
 ```
 
 ```ts
@@ -547,7 +547,7 @@ rta.getRenderAccess(renderId)          // { id, url, expiresAt }; signed for an 
 
 // avatars
 rta.createAvatar({ displayName, imageUrl, motionPrompt?, voice? })                             // video avatar from one portrait image (default)
-rta.createAvatar({ displayName, renderer: "anima", voice, anima?: { playerUrl, characterId?, body?: "rig" | "video" } })  // interactive 2.5D Anima avatar
+rta.createAvatar({ displayName, renderer: "anima", voice, motionPrompt?, anima?: { playerUrl?, characterId?, body?: "rig" | "video", clips?, idle?, on?, actions? } })  // interactive 2.5D Anima avatar
 rta.createAnimaAvatar({ displayName, voice, anima?, settings?, metadata? })                    // legacy alias for createAvatar({ renderer: "anima", ... })
 rta.createAvatarFromImage({ displayName, imageUrl, motionPrompt?, voice? })                    // legacy alias for createAvatar({ imageUrl, ... })
 rta.createAvatarFromVideo({ displayName, videoUrl, voice? })                                   // DEPRECATED — closed, 422
@@ -610,15 +610,24 @@ const videoAvatar = await rta.createAvatar({
   motionPrompt: "settles into frame, breathes gently, a slow blink",
 });
 
-// Interactive 2.5D Anima avatar (rig or video body)
+// Interactive 2.5D Anima avatar (rig or video body — video body shares video avatar motionPrompt + clips)
 const animaAvatar = await rta.createAvatar({
   displayName: "Yinfeng",
   renderer: "anima",
   voice: { provider: "fish", voice_id: "your-provider-voice-id", model: "s2-pro" },
+  motionPrompt: "gentle natural breathing, relaxed shoulders, subtle fabric motion",
   anima: {
     playerUrl: "https://anima.example.com/talk/engine/?character=yinfeng&host=rta",
     characterId: "yinfeng",
     body: "video", // "rig" | "video"
+    clips: {
+      listen_nod: { source: { motionPrompt: "softly leans in with an attentive nod", durationSeconds: 5 } },
+      wave_hi: { source: { motionPrompt: "raises one hand to wave warmly, then lowers to rest", durationSeconds: 5 } },
+    },
+    on: { userSpeechStarted: { clips: ["listen_nod"] } },
+    actions: {
+      wave: { description: "Warm greeting wave", clips: ["wave_hi"] },
+    },
   },
   metadata: { characterId: "yinfeng" },
 });
@@ -629,15 +638,20 @@ const call = await rta.startCall({ avatarId: animaAvatar.id, mode: "avatar" });
 (`createAvatarFromImage` and `createAnimaAvatar` delegate to it as legacy aliases). For
 `renderer: "anima"`, one `POST /avatars` sends `renderer: "anima"`, `sourceKind: "image"`, the
 explicit voice selector, strict `anima: { playerUrl, characterId? }` when `playerUrl` is provided,
-and persists `anima.body` (`"rig"` | `"video"`) under `settings.anima.body`. Source fields, motion
-prompts, invalid `anima.body`, `characterId` without `playerUrl`, and automatic voice descriptions
-are refused before network I/O. `startCall` also surfaces typed `call.anima` when `grant.anima` is
-present while leaving `call.raw` untouched.
+and persists `anima.body` (`"rig"` | `"video"`), optional video-body `motionPrompt`, and validated
+clip library `motion` (`clips` / `idle` / `on` / `actions`, sharing `clipLibraryDeclarationSchema`
+with video avatars) under `settings.anima`. Source fields, `motionPrompt` or clip fields when
+`anima.body !== "video"`, invalid `anima.body`, `characterId` without `playerUrl`, malformed clip
+declarations, and automatic voice descriptions are refused before network I/O. `startCall` also
+surfaces typed `call.anima` when `grant.anima` is present while leaving `call.raw` untouched, and
+`<AvatarCall />` bridges mouth articulation, conversation states (`listening` / `thinking` /
+`idle`), and directive video-body clips to the Anima player automatically.
 
-The exported `CreateAvatarInput`, `CreateAnimaAvatarInput`, `AnimaBodyMode`, `ANIMA_BODY_MODES`,
-and complete `RegisteredAvatar` derive from canonical generated schemas. The response is parsed
-once; malformed successful responses throw `RealtimeAvatarError` without the rejected body.
-Existing avatar methods retain `renderer`, defaulting older responses that omit it to `"video"`.
+The exported `CreateAvatarInput`, `CreateAnimaAvatarInput`, `AnimaBodyMode`, `AnimaVideoBodyMotion`,
+`ANIMA_BODY_MODES`, and complete `RegisteredAvatar` derive from canonical generated schemas. The
+response is parsed once; malformed successful responses throw `RealtimeAvatarError` without the
+rejected body. Existing avatar methods retain `renderer`, defaulting older responses that omit it
+to `"video"`.
 
 `renderer: "anima"` replaced `live2d` in 0.38.0 with no alias: the platform refuses `live2d` and
 SDK 0.37.0 and earlier cannot parse an `anima` avatar, so upgrade once the platform serves `anima`.

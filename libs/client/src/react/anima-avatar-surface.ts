@@ -8,18 +8,35 @@ import {
 import type { AnimaSessionGrant } from "../../../http-client/src/generated/correlated-audio.ts";
 import type { CorrelatedMouthFrame } from "../../../browser/src/correlated-audio.ts";
 import type { AvatarVideoFit } from "./avatar-video-surface";
+import type { BehaviorSnapshot } from "./behavior-snapshot";
+import type { TurnState } from "./grace-window";
 
 const PLAYER_CHANNEL = "avatar-player";
 const STAGE_FRAME = { left: 0, top: 0.04, width: 1, height: 0.96, stage: "own" } as const;
+
+export type AnimaConversationState = "idle" | "listening" | "thinking";
 
 export type AnimaPostTarget = Readonly<{
   postMessage(message: unknown, targetOrigin: string): void;
 }>;
 
+function turnToConversationState(turn: TurnState | undefined): AnimaConversationState | null {
+  switch (turn) {
+    case "listening":
+    case "thinking":
+      return turn;
+    case "quiet":
+      return "idle";
+    default:
+      return null;
+  }
+}
+
 /**
- * Pure protocol controller driving an Anima `/talk/engine/` iframe from paired `rta.mouth.v1`
- * frames. Opens `SPEECH_STARTED` on each utterance, streams 5-channel `mouth` articulation,
- * closes `SPEECH_ENDED` on silence/EOF, and sends `interrupt` on barge-in.
+ * Pure protocol controller driving an Anima `/talk/engine/` iframe from live RTA call signals:
+ * - paired `rta.mouth.v1` frames (`SPEECH_STARTED` / 5-channel `mouth` / `SPEECH_ENDED` / `interrupt`),
+ * - conversation state (`listening` / `thinking` / `idle`) for both rig posture and video-body clips,
+ * - directive action clips (`body-clip` by stable clip id) for Anima video bodies.
  */
 export class AnimaPlayerBridge {
   #target: AnimaPostTarget | null = null;
@@ -27,6 +44,9 @@ export class AnimaPlayerBridge {
   #characterId: string | undefined;
   #ready = false;
   #activeUtteranceId: string | null = null;
+  #lastState: AnimaConversationState | null = null;
+  #pendingState: AnimaConversationState | null = null;
+  #lastClipId: string | null = null;
 
   configure(target: AnimaPostTarget | null, origin: string, characterId: string | undefined): void {
     this.#target = target;
@@ -53,6 +73,11 @@ export class AnimaPlayerBridge {
     this.#post({ type: "frame", frame: STAGE_FRAME });
     this.#post({ type: "presence", mode: "expressive" });
     this.#post({ type: "follow", enabled: true });
+    if (this.#pendingState !== null) {
+      const state = this.#pendingState;
+      this.#pendingState = null;
+      this.pushState(state);
+    }
   }
 
   hello(): void {
@@ -63,6 +88,66 @@ export class AnimaPlayerBridge {
   reset(): void {
     this.#ready = false;
     this.#activeUtteranceId = null;
+    this.#lastState = null;
+    this.#pendingState = null;
+    this.#lastClipId = null;
+  }
+
+  pushState(state: AnimaConversationState): void {
+    if (!this.#ready) {
+      this.#pendingState = state;
+      return;
+    }
+    // Never cut off an active utterance with an out-of-band idle frame; flush it once speech ends.
+    if (state === "idle" && this.#activeUtteranceId !== null) {
+      this.#pendingState = "idle";
+      return;
+    }
+    this.#pendingState = null;
+    if (this.#lastState === state) return;
+    this.#lastState = state;
+    this.#post({ type: "state", state });
+  }
+
+  playBodyClip(clipId: string | null): void {
+    const normalized = clipId?.trim() ?? "";
+    if (!normalized || normalized === "primary") {
+      this.#lastClipId = null;
+      return;
+    }
+    if (!this.#ready || this.#lastClipId === normalized) return;
+    this.#lastClipId = normalized;
+    this.#post({ type: "body-clip", id: normalized });
+  }
+
+  pushBehavior(behavior: BehaviorSnapshot | null, turn?: TurnState): void {
+    let state: AnimaConversationState | null = null;
+    if (behavior !== null) {
+      if (behavior.state === "listening" || behavior.state === "thinking" || behavior.state === "idle") {
+        state = behavior.state;
+      } else {
+        state = turnToConversationState(turn);
+      }
+    } else {
+      state = turnToConversationState(turn);
+    }
+    if (state !== null) this.pushState(state);
+
+    if (behavior === null) {
+      this.playBodyClip(null);
+      return;
+    }
+    const isActionClip =
+      behavior.trigger === "directive" ||
+      (behavior.trigger === null &&
+        behavior.state !== "idle" &&
+        behavior.state !== "listening" &&
+        behavior.state !== "thinking");
+    if (isActionClip && behavior.clipId && behavior.clipId !== "primary") {
+      this.playBodyClip(behavior.clipId);
+    } else if (behavior.clipId === null || behavior.clipId === "primary") {
+      this.playBodyClip(null);
+    }
   }
 
   pushMouth(frame: CorrelatedMouthFrame): void {
@@ -83,6 +168,11 @@ export class AnimaPlayerBridge {
           contour: true,
         });
         this.#post({ type: "SPEECH_ENDED", utteranceId: endingId });
+        if (this.#pendingState !== null) {
+          const pending = this.#pendingState;
+          this.#pendingState = null;
+          this.pushState(pending);
+        }
       }
       return;
     }
@@ -91,6 +181,7 @@ export class AnimaPlayerBridge {
         this.#post({ type: "SPEECH_ENDED", utteranceId: this.#activeUtteranceId });
       }
       this.#activeUtteranceId = frame.utteranceId;
+      this.#lastState = null;
       this.#post({
         type: "SPEECH_STARTED",
         utteranceId: frame.utteranceId,
@@ -120,6 +211,9 @@ export class AnimaPlayerBridge {
       this.#activeUtteranceId = null;
       this.#post({ type: "SPEECH_ENDED", utteranceId: endingId });
     }
+    this.#lastState = null;
+    this.#pendingState = null;
+    this.#lastClipId = null;
     this.#post({ type: "interrupt" });
   }
 }
