@@ -13,7 +13,7 @@ import {
  * `test/server.test.ts` asserts the two stay equal; the equivalent constant in
  * `realtime-avatar` had that guard and this one did not, which is how it drifted.
  */
-export const MCP_VERSION = "0.44.0";
+export const MCP_VERSION = "0.45.0";
 
 /**
  * The Realtime Avatar MCP server.
@@ -91,7 +91,7 @@ export function createServer(options: CreateServerOptions): McpServer {
         "Realtime Avatar: a live character your users can talk to. Start calls from your " +
         "server, relay the connection payload to the browser untouched. Use list_avatars to " +
         "find a real avatarId before writing code — never invent one. Every call is full " +
-        "duplex; mode:'avatar' (the default) adds video, mode:'voice' is cheaper audio-only. " +
+        "duplex; mode:'avatar' (the default) renders video or Anima 2.5D, mode:'voice' is cheaper audio-only. " +
         "Billing is per second.",
     },
   );
@@ -104,31 +104,32 @@ export function createServer(options: CreateServerOptions): McpServer {
       title: "List avatars",
       description:
         "Every avatar on this account, with the id you pass to startCall. Call this before " +
-        "writing code — avatar ids cannot be guessed. Callable means status 'ready' AND " +
-        "idleVideoStatus 'ready': the loop is attached. An avatar reads sourceKind 'video' " +
-        "once that happens, including the ones built from a single image — that is the " +
-        "normal end state, not a warning.",
+        "writing code — avatar ids cannot be guessed. Callable means either a video avatar " +
+        "with status 'ready' AND idleVideoStatus 'ready' (loop attached), or an Anima avatar " +
+        "(renderer 'anima') with status 'ready' (client-side 2.5D player; no video loop needed). " +
+        "A video avatar reads sourceKind 'video' once its loop lands, including the ones built " +
+        "from a single image — that is the normal end state, not a warning.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async () => {
       const avatars = await rta.listAvatars();
       if (avatars.length === 0) {
-        return text("No avatars yet. Create one from a single portrait image before starting a call.");
+        return text("No avatars yet. Create one from a portrait image or register an Anima avatar before starting a call.");
       }
       const rows = avatars.map(
         (a) =>
-          `${a.id}  ${a.status.padEnd(13)} ${a.idleVideoStatus.padEnd(10)} ${a.displayName}`,
+          `${a.id}  ${a.renderer.padEnd(6)} ${a.status.padEnd(13)} ${a.idleVideoStatus.padEnd(10)} ${a.displayName}`,
       );
-      // Usable = ready WITH A LOOP ATTACHED. The old test was `sourceKind === "video"`,
-      // which happened to work only because an image-sourced avatar flips to `video` once
-      // its loop lands — it was reading the consequence, not the fact. `idleVideoStatus` is
-      // the fact, and it also distinguishes the three ways an avatar can be un-callable:
-      // still rendering (`queued`/`generating`), never had one (`none`), gave up (`failed`).
-      const usable = avatars.filter((a) => a.status === "ready" && a.idleVideoStatus === "ready");
+      // Usable = video avatar ready WITH A LOOP ATTACHED, or an Anima avatar with status 'ready'
+      // (Anima renders in the client 2.5D player and never manufactures a resting loop, so its
+      // idleVideoStatus stays 'none').
+      const usable = avatars.filter(
+        (a) => a.status === "ready" && (a.renderer === "anima" || a.idleVideoStatus === "ready"),
+      );
       return text(
-        `${avatars.length} avatar(s). ${usable.length} ready with a loop attached (usable for a live call).\n\n` +
-          `id                                    status        loop        name\n${rows.join("\n")}`,
+        `${avatars.length} avatar(s). ${usable.length} ready (usable for a live call).\n\n` +
+          `id                                    render status        loop        name\n${rows.join("\n")}`,
       );
     },
   );
@@ -227,7 +228,7 @@ export function createServer(options: CreateServerOptions): McpServer {
         avatarId: z.string(),
         maxSeconds: z.number().int().min(1).max(300).default(60)
           .describe("Hard cap. Keep it small — this is billed."),
-        mode: z.enum(["voice", "avatar"]).optional().describe("'avatar' for video"),
+        mode: z.enum(["voice", "avatar"]).optional().describe("'avatar' for video or Anima 2.5D; 'voice' for audio-only"),
         endUserId: z.string().optional().describe("Tags the session so it shows on the bill"),
       },
       // Not destructive (it creates nothing you must undo), but it is emphatically not

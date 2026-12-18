@@ -123,6 +123,136 @@ test("the retired live2d renderer name is refused, not aliased to anima", async 
   assert.equal("createLive2dAvatar" in client, false);
 });
 
+test("unified createAvatar supports video from imageUrl through one method", async () => {
+  const requests: { url: string; method: string | undefined; body: unknown }[] = [];
+  const fetchImpl: typeof fetch = async (url, init) => {
+    assert.ok(typeof init?.body === "string");
+    const body: unknown = JSON.parse(init.body);
+    requests.push({ url: String(url), method: init.method, body });
+    if (String(url).endsWith("/assets/remote")) {
+      return Response.json({ id: "ast_portrait_1", kind: "image", publicUrl: "https://cdn.example.com/p.png", status: "ready" });
+    }
+    return Response.json({
+      ...avatar,
+      id: "av_video_123",
+      renderer: "video",
+      sourceKind: "image",
+      sourceAssetId: "ast_portrait_1",
+      status: "preprocessing",
+      idleVideoStatus: "queued",
+    });
+  };
+  const client = new server.RealtimeAvatar({ apiKey: "test", fetch: fetchImpl });
+  const created = await client.createAvatar({
+    displayName: "Rin",
+    imageUrl: "https://example.com/rin.png",
+    motionPrompt: "gentle breathing, slow blink",
+  });
+  assert.equal(created.id, "av_video_123");
+  assert.equal(created.renderer, "video");
+  assert.deepEqual(requests, [
+    {
+      url: "https://realtimeavatar.ai/api/v1/assets/remote",
+      method: "POST",
+      body: { kind: "image", remoteUrl: "https://example.com/rin.png" },
+    },
+    {
+      url: "https://realtimeavatar.ai/api/v1/avatars",
+      method: "POST",
+      body: {
+        displayName: "Rin",
+        sourceKind: "image",
+        sourceAssetId: "ast_portrait_1",
+        motionPrompt: "gentle breathing, slow blink",
+      },
+    },
+  ]);
+});
+
+test("unified createAvatar supports Anima with body mode ('rig' | 'video') while keeping wire anima strict", async () => {
+  const playerUrl = "https://anima.example.com/talk/engine/?character=yinfeng";
+  const { client, requests } = mock({ ...avatar, anima: { playerUrl, characterId: "yinfeng" } });
+
+  const withVideoBody = await client.createAvatar({
+    displayName: "Yinfeng",
+    renderer: "anima",
+    voice,
+    anima: { playerUrl, characterId: "yinfeng", body: "video" },
+    settings: { locale: "zh", anima: { custom: true } },
+    metadata: { characterId: "yinfeng" },
+  });
+  assert.deepEqual(withVideoBody.anima, { playerUrl, characterId: "yinfeng" });
+  assert.deepEqual(requests[0]?.body, {
+    displayName: "Yinfeng",
+    renderer: "anima",
+    sourceKind: "image",
+    voice: { voice },
+    anima: { playerUrl, characterId: "yinfeng" },
+    settings: { locale: "zh", anima: { custom: true, body: "video" } },
+    metadata: { characterId: "yinfeng" },
+  });
+
+  const withRigBodyOnly = await client.createAvatar({
+    displayName: "Rin",
+    renderer: "anima",
+    voice,
+    anima: { body: "rig" },
+  });
+  assert.equal(withRigBodyOnly.renderer, "anima");
+  assert.deepEqual(requests[1]?.body, {
+    displayName: "Rin",
+    renderer: "anima",
+    sourceKind: "image",
+    voice: { voice },
+    settings: { anima: { body: "rig" } },
+  });
+  assert.equal("anima" in (requests[1]?.body as Record<string, unknown>), false);
+});
+
+test("unified createAvatar rejects invalid Anima body modes, characterId without playerUrl, retired renderers, and cross-renderer fields before network I/O", async () => {
+  const { client, requests } = mock();
+  for (const invalid of [
+    { displayName: "Rin", renderer: "anima", voice, anima: { body: "3d" } },
+    { displayName: "Rin", renderer: "anima", voice, anima: { characterId: "yinfeng" } },
+    { displayName: "Rin", renderer: "anima", voice, anima: {} },
+    { displayName: "Rin", renderer: "anima", voice, imageUrl: "https://example.com/rin.png" },
+    { displayName: "Rin", renderer: "anima", voice, sourceAssetId: "ast_1", sourceKind: "image" },
+    { displayName: "Rin", renderer: "anima", voice, motionPrompt: "blink" },
+    { displayName: "Rin", renderer: "live2d", imageUrl: "https://example.com/rin.png" },
+  ]) {
+    // @ts-expect-error runtime refusal of malformed unified inputs
+    await assert.rejects(client.createAvatar(invalid), z.ZodError);
+  }
+  assert.equal(requests.length, 0);
+  assert.deepEqual(server.ANIMA_BODY_MODES, ["rig", "video"]);
+});
+
+test("startCall surfaces typed grant.anima on CallConnection while preserving raw grant verbatim", async () => {
+  const animaGrant = {
+    player_url: "https://anima.example.com/talk/engine/?character=yinfeng&host=rta",
+    character_id: "yinfeng",
+    mouth: "v1" as const,
+  };
+  const grant = {
+    status: "ready",
+    session_id: "sess_anima_1",
+    room_name: "room_anima_1",
+    livekit_url: "wss://livekit.example.com",
+    participant_token: "tok_123",
+    participant_identity: "user_123",
+    max_session_seconds: 600,
+    idle_timeout_seconds: 120,
+    reservation_expires_at: "2026-11-09T00:10:00Z",
+    anima: animaGrant,
+  };
+  const { client } = mock(grant);
+  const call = await client.startCall({ avatarId: avatar.id, mode: "avatar" });
+  assert.equal(server.isQueued(call), false);
+  if (server.isQueued(call)) return;
+  assert.deepEqual(call.anima, animaGrant);
+  assert.deepEqual(call.raw.anima, animaGrant);
+});
+
 test("server schemas are existing canonical instances and reject unsafe persistence/proxy fixtures", () => {
   assert.equal(server.liveKitSessionGrantSchema, liveKitSessionGrantSchema);
   assert.equal(server.capacityBusyResponseSchema, capacityBusyResponseSchema);

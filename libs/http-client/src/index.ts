@@ -5,7 +5,7 @@ export {
   externalTurnContextSchema, externalUtteranceSchema, externalSpeechSegmentSchema,
   type ExternalTurnContext, type ExternalUtterance, type ExternalSpeechSegment,
 } from "./generated/external-performance.ts";
-export { isQueued } from "./types.ts";
+export { ANIMA_BODY_MODES, isQueued } from "./types.ts";
 export { createSpeechRequestSchema, createSpeechStreamRequestSchema, speechStreamEventSchema, speechAlignedTextSchema } from "./generated/speech.ts";
 export type { CreateSpeechInput, SpeechResult, CreateSpeechStreamRequest, SpeechStreamEvent, SpeechAlignedText } from "./types.ts";
 export { clipLibraryDeclarationSchema } from "./generated/clip-library-schema.ts";
@@ -31,8 +31,15 @@ export type {
   RenderShot,
   Asset,
   AssetKind,
+  AnimaBodyMode,
+  AnimaCreateSpec,
   Avatar,
+  AvatarRenderer,
   CreateAnimaAvatarInput,
+  CreateAnimaAvatarUnifiedInput,
+  CreateAvatarInput,
+  CreateVideoAvatarInput,
+  ExplicitAvatarVoice,
   RegisteredAvatar,
   AvatarClip,
   AvatarSourceSwap,

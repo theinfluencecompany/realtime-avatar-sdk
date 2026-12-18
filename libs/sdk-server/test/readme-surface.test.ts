@@ -9,7 +9,9 @@ import * as publicServer from "realtime-avatar/server";
 
 test("both published server entries expose the same canonical boundary validators", () => {
   for (const entry of [publicRoot, publicServer]) {
+    assert.equal(typeof entry.RealtimeAvatar.prototype.createAvatar, "function");
     assert.equal(typeof entry.RealtimeAvatar.prototype.createAnimaAvatar, "function");
+    assert.deepEqual(entry.ANIMA_BODY_MODES, ["rig", "video"]);
     assert.equal(typeof entry.RealtimeAvatar.prototype.createSpeech, "function");
     assert.equal(typeof entry.RealtimeAvatar.prototype.createSpeechStream, "function");
     assert.equal(entry.createSpeechStreamRequestSchema.safeParse({ text: "Hello", format: "mp3" }).success, false);
@@ -64,9 +66,8 @@ test("malformed session pages use the public server error hierarchy without resp
  * missing one does.
  */
 
-// The one deliberate omission: createAvatar is the low-level lane that createAvatarFromImage /
-// createAvatarFromVideo call; the blocks document those two instead.
-const UNDOCUMENTED = new Set(["createAvatar"]);
+// Every public method on RealtimeAvatar is documented in both README API blocks.
+const UNDOCUMENTED = new Set<string>();
 
 const READMES = [
   ["README.md (repo root)", new URL("../../../README.md", import.meta.url)],

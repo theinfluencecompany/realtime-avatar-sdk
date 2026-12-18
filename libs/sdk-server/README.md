@@ -12,7 +12,7 @@ Next.js, Express, Hono and TanStack Start, and React and React Native bindings.
   credit to build one avatar and try a call. No card.
 
 ```bash
-npm install --save-exact realtime-avatar@0.44.0
+npm install --save-exact realtime-avatar@0.45.0
 ```
 
 ```ts
@@ -546,12 +546,14 @@ rta.iterateRenders({ limit? })         // every render, paging handled
 rta.getRenderAccess(renderId)          // { id, url, expiresAt }; signed for an hour, renew when needed
 
 // avatars
-rta.createAnimaAvatar({ displayName, voice, settings?, metadata? })        // app-owned rig and rendering, explicit voice, no assets
-rta.createAvatarFromImage({ displayName, imageUrl, motionPrompt?, voice? })  // platform-rendered video
-rta.createAvatarFromVideo({ displayName, videoUrl, voice? })                 // DEPRECATED — closed, 422
+rta.createAvatar({ displayName, imageUrl, motionPrompt?, voice? })                             // video avatar from one portrait image (default)
+rta.createAvatar({ displayName, renderer: "anima", voice, anima?: { playerUrl, characterId?, body?: "rig" | "video" } })  // interactive 2.5D Anima avatar
+rta.createAnimaAvatar({ displayName, voice, anima?, settings?, metadata? })                    // legacy alias for createAvatar({ renderer: "anima", ... })
+rta.createAvatarFromImage({ displayName, imageUrl, motionPrompt?, voice? })                    // legacy alias for createAvatar({ imageUrl, ... })
+rta.createAvatarFromVideo({ displayName, videoUrl, voice? })                                   // DEPRECATED — closed, 422
 rta.listAvatars()
 rta.getAvatar(avatarId)
-rta.updateAvatar(avatarId, patch)       // re-point displayName / defaultVoiceId
+rta.updateAvatar(avatarId, patch)       // re-point displayName / defaultVoiceId / anima
 rta.swapSource(avatarId, { sourceAssetId, anchorTimeMs? })  // re-shoot her: new loop, library re-renders
 rta.retimeAnchor(avatarId, anchorTimeMs)                    // same loop, different rest frame
 rta.deleteAvatar(avatarId)
@@ -598,29 +600,44 @@ const voice: VoiceSpecInput = {
 };
 ```
 
-### Register an Anima avatar (your app owns the rig and the rendering)
+### Create a video or Anima avatar through `createAvatar`
 
 ```ts
-const avatar = await rta.createAnimaAvatar({
+// Video avatar (default renderer: "video")
+const videoAvatar = await rta.createAvatar({
   displayName: "Rin",
-  voice: { provider: "fish", voice_id: "your-provider-voice-id", model: "s2-pro" },
-  metadata: { characterId: "your-character-id" },
+  imageUrl: "https://example.com/rin.png",
+  motionPrompt: "settles into frame, breathes gently, a slow blink",
 });
-// Persist avatar.id and avatar.renderer in your server-owned character mapping.
-const call = await rta.startCall({ avatarId: avatar.id, mode: "voice" });
+
+// Interactive 2.5D Anima avatar (rig or video body)
+const animaAvatar = await rta.createAvatar({
+  displayName: "Yinfeng",
+  renderer: "anima",
+  voice: { provider: "fish", voice_id: "your-provider-voice-id", model: "s2-pro" },
+  anima: {
+    playerUrl: "https://anima.example.com/talk/engine/?character=yinfeng&host=rta",
+    characterId: "yinfeng",
+    body: "video", // "rig" | "video"
+  },
+  metadata: { characterId: "yinfeng" },
+});
+const call = await rta.startCall({ avatarId: animaAvatar.id, mode: "avatar" });
 ```
 
-Requires the platform's `anima` renderer. One `POST /avatars` sends `renderer: "anima"`,
-`sourceKind: "image"` and an explicit voice selector; no assets, automatic casting, clips or
-resting-loop generation are requested. Your app owns the rig and the rendering. Source fields, motion prompts,
-renderer overrides and automatic voice descriptions are refused before network I/O.
-`settings` and `metadata` are optional records and are omitted unless provided.
+`rta.createAvatar(...)` converges avatar creation for both video and Anima renderers
+(`createAvatarFromImage` and `createAnimaAvatar` delegate to it as legacy aliases). For
+`renderer: "anima"`, one `POST /avatars` sends `renderer: "anima"`, `sourceKind: "image"`, the
+explicit voice selector, strict `anima: { playerUrl, characterId? }` when `playerUrl` is provided,
+and persists `anima.body` (`"rig"` | `"video"`) under `settings.anima.body`. Source fields, motion
+prompts, invalid `anima.body`, `characterId` without `playerUrl`, and automatic voice descriptions
+are refused before network I/O. `startCall` also surfaces typed `call.anima` when `grant.anima` is
+present while leaving `call.raw` untouched.
 
-The exported `CreateAnimaAvatarInput` and complete `RegisteredAvatar` response derive from
-canonical generated schemas. The response is parsed once; malformed successful responses throw
-`RealtimeAvatarError` without the rejected body. Existing image/video creation requests are
-unchanged. Existing avatar methods retain `renderer`, defaulting older responses that omit it to
-`"video"`.
+The exported `CreateAvatarInput`, `CreateAnimaAvatarInput`, `AnimaBodyMode`, `ANIMA_BODY_MODES`,
+and complete `RegisteredAvatar` derive from canonical generated schemas. The response is parsed
+once; malformed successful responses throw `RealtimeAvatarError` without the rejected body.
+Existing avatar methods retain `renderer`, defaulting older responses that omit it to `"video"`.
 
 `renderer: "anima"` replaced `live2d` in 0.38.0 with no alias: the platform refuses `live2d` and
 SDK 0.37.0 and earlier cannot parse an `anima` avatar, so upgrade once the platform serves `anima`.
