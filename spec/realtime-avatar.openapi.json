@@ -73,6 +73,14 @@
               "vidu_s3"
             ]
           },
+          "video_quality": {
+            "description": "Product-facing video tier ('standard' → lipsync_trt, 'advanced' → vidu_s3). Consumed by the platform mint policy and stripped before forwarding.",
+            "type": "string",
+            "enum": [
+              "standard",
+              "advanced"
+            ]
+          },
           "mode": {
             "default": "avatar",
             "type": "string",
@@ -197,6 +205,18 @@
             "type": "string",
             "enum": [
               "source_video"
+            ]
+          },
+          "portrait_url": {
+            "description": "Direct HTTPS portrait image URL for generative video engines (Vidu S3). Resolved server-side from the avatar's portrait asset (or anchor/source fallback) and omitted when unused.",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "source_video_url": {
@@ -3491,6 +3511,102 @@
             ],
             "additionalProperties": false
           },
+          "supportedModes": {
+            "type": "object",
+            "properties": {
+              "voice": {
+                "type": "object",
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "missing_portrait",
+                      "missing_motion_loop",
+                      "preprocessing",
+                      "missing_anima_rig"
+                    ]
+                  }
+                },
+                "required": [
+                  "available"
+                ],
+                "additionalProperties": false
+              },
+              "anima": {
+                "type": "object",
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "missing_portrait",
+                      "missing_motion_loop",
+                      "preprocessing",
+                      "missing_anima_rig"
+                    ]
+                  }
+                },
+                "required": [
+                  "available"
+                ],
+                "additionalProperties": false
+              },
+              "videoStandard": {
+                "type": "object",
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "missing_portrait",
+                      "missing_motion_loop",
+                      "preprocessing",
+                      "missing_anima_rig"
+                    ]
+                  }
+                },
+                "required": [
+                  "available"
+                ],
+                "additionalProperties": false
+              },
+              "videoAdvanced": {
+                "type": "object",
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "missing_portrait",
+                      "missing_motion_loop",
+                      "preprocessing",
+                      "missing_anima_rig"
+                    ]
+                  }
+                },
+                "required": [
+                  "available"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "voice",
+              "anima",
+              "videoStandard",
+              "videoAdvanced"
+            ],
+            "additionalProperties": false
+          },
           "createdAt": {
             "type": "string"
           },
@@ -3534,6 +3650,19 @@
             ],
             "description": "Defaults to video. anima allocates a ready avatar identity for voice sessions; the application owns the rig and the rendering. It requires defaultVoiceId or an explicit voice.voice selector; automatic casting is refused. Keep sourceKind image, omit sourceAssetId and motionPrompt, and omit modelId or use realtime-avatar-live-v1. No assets, clips, cache or manufacturing charge are created. Mint with mode voice; video rendering is refused. Session billing, authorization and external-LLM gates are unchanged."
           },
+          "prepare": {
+            "minItems": 1,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "vidu",
+                "lipsync",
+                "anima"
+              ]
+            }
+          },
           "anima": {
             "type": "object",
             "properties": {
@@ -3569,6 +3698,11 @@
               "realtime-avatar-video-v1"
             ],
             "description": "Omit it. This is not a choice between renderers — the model is DERIVED from `sourceKind` (`image` → `realtime-avatar-live-v1`, `video` → `realtime-avatar-video-v1`), and sending one that disagrees with your `sourceKind` is `422 Avatar model is not compatible with its source kind`. So an explicit value can only ever restate what the source already decided, or fail. It follows that `realtime-avatar-video-v1` is unreachable on the `image` lane everyone uses: it needs `sourceKind: \"video\"`, which is closed."
+          },
+          "portraitAssetId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 80
           },
           "sourceAssetId": {
             "type": "string",
@@ -7191,6 +7325,102 @@
                   },
                   "required": [
                     "playerUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                "supportedModes": {
+                  "type": "object",
+                  "properties": {
+                    "voice": {
+                      "type": "object",
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "missing_portrait",
+                            "missing_motion_loop",
+                            "preprocessing",
+                            "missing_anima_rig"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "available"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "anima": {
+                      "type": "object",
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "missing_portrait",
+                            "missing_motion_loop",
+                            "preprocessing",
+                            "missing_anima_rig"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "available"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "videoStandard": {
+                      "type": "object",
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "missing_portrait",
+                            "missing_motion_loop",
+                            "preprocessing",
+                            "missing_anima_rig"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "available"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "videoAdvanced": {
+                      "type": "object",
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "missing_portrait",
+                            "missing_motion_loop",
+                            "preprocessing",
+                            "missing_anima_rig"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "available"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "voice",
+                    "anima",
+                    "videoStandard",
+                    "videoAdvanced"
                   ],
                   "additionalProperties": false
                 },

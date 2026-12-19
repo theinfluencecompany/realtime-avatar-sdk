@@ -629,6 +629,11 @@ export interface components {
              */
             engine?: "lipsync_trt" | "vidu_s3";
             /**
+             * @description Product-facing video tier ('standard' → lipsync_trt, 'advanced' → vidu_s3). Consumed by the platform mint policy and stripped before forwarding.
+             * @enum {string}
+             */
+            video_quality?: "standard" | "advanced";
+            /**
              * @default avatar
              * @enum {string}
              */
@@ -666,6 +671,8 @@ export interface components {
              * @enum {string}
              */
             source_kind: "source_video";
+            /** @description Direct HTTPS portrait image URL for generative video engines (Vidu S3). Resolved server-side from the avatar's portrait asset (or anchor/source fallback) and omitted when unused. */
+            portrait_url?: string | null;
             /** @description Normally omitted: the avatar's platform-generated idle loop is resolved server-side. Overriding it with a custom video URL is a legacy channel for existing integrations — custom video is not part of the public contract. */
             source_video_url?: string | null;
             /**
@@ -1522,6 +1529,28 @@ export interface components {
                 playerUrl: string;
                 characterId?: string;
             };
+            supportedModes?: {
+                voice: {
+                    available: boolean;
+                    /** @enum {string} */
+                    reason?: "missing_portrait" | "missing_motion_loop" | "preprocessing" | "missing_anima_rig";
+                };
+                anima: {
+                    available: boolean;
+                    /** @enum {string} */
+                    reason?: "missing_portrait" | "missing_motion_loop" | "preprocessing" | "missing_anima_rig";
+                };
+                videoStandard: {
+                    available: boolean;
+                    /** @enum {string} */
+                    reason?: "missing_portrait" | "missing_motion_loop" | "preprocessing" | "missing_anima_rig";
+                };
+                videoAdvanced: {
+                    available: boolean;
+                    /** @enum {string} */
+                    reason?: "missing_portrait" | "missing_motion_loop" | "preprocessing" | "missing_anima_rig";
+                };
+            };
             createdAt: string;
             updatedAt: string;
         };
@@ -1533,6 +1562,7 @@ export interface components {
              * @enum {string}
              */
             renderer: "video" | "anima";
+            prepare?: ("vidu" | "lipsync" | "anima")[];
             anima?: {
                 /** Format: uri */
                 playerUrl: string;
@@ -1549,6 +1579,7 @@ export interface components {
              * @enum {string}
              */
             modelId?: "realtime-avatar-live-v1" | "realtime-avatar-video-v1";
+            portraitAssetId?: string;
             sourceAssetId?: string;
             motionPrompt?: string;
             defaultVoiceId?: string;
@@ -2337,6 +2368,28 @@ export interface components {
                     /** Format: uri */
                     playerUrl: string;
                     characterId?: string;
+                };
+                supportedModes?: {
+                    voice: {
+                        available: boolean;
+                        /** @enum {string} */
+                        reason?: "missing_portrait" | "missing_motion_loop" | "preprocessing" | "missing_anima_rig";
+                    };
+                    anima: {
+                        available: boolean;
+                        /** @enum {string} */
+                        reason?: "missing_portrait" | "missing_motion_loop" | "preprocessing" | "missing_anima_rig";
+                    };
+                    videoStandard: {
+                        available: boolean;
+                        /** @enum {string} */
+                        reason?: "missing_portrait" | "missing_motion_loop" | "preprocessing" | "missing_anima_rig";
+                    };
+                    videoAdvanced: {
+                        available: boolean;
+                        /** @enum {string} */
+                        reason?: "missing_portrait" | "missing_motion_loop" | "preprocessing" | "missing_anima_rig";
+                    };
                 };
                 createdAt: string;
                 updatedAt: string;
