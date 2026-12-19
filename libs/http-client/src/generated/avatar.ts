@@ -75,7 +75,23 @@ const schema27 = z.strictObject({
 
 const schema28 = z.union([schema27, schema8]);
 
-const schema29 = z.strictObject({
+const schema29 = z.boolean();
+
+const schema30 = z.enum(["missing_portrait","missing_motion_loop","preprocessing","missing_anima_rig"]);
+
+const schema31 = z.strictObject({
+  "available": schema29,
+  "reason": schema30.optional(),
+});
+
+const schema32 = z.strictObject({
+  "voice": schema31,
+  "anima": schema31,
+  "videoStandard": schema31,
+  "videoAdvanced": schema31,
+});
+
+const schema33 = z.strictObject({
   "id": schema15,
   "tenantId": schema15,
   "displayName": schema16,
@@ -89,6 +105,7 @@ const schema29 = z.strictObject({
   "defaultVoiceId": schema22,
   "llm": schema28,
   "anima": schema3.optional(),
+  "supportedModes": schema32.optional(),
   "createdAt": schema16,
   "updatedAt": schema16,
 });
@@ -103,4 +120,4 @@ export const createAnimaAvatarInputSchema = z.strictObject({
   anima: schema3.optional(),
   voice: schema14,
 });
-export const avatarResponseSchema = schema29;
+export const avatarResponseSchema = schema33;
