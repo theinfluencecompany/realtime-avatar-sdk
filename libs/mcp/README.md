@@ -1,5 +1,7 @@
 # realtime-avatar-mcp: create and manage live talking AI avatars from your coding agent
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-theinfluencecompany-realtime-avatar-sdk-4567d148/badge.svg)](https://www.tensorblock.co/mcp/servers/github-theinfluencecompany-realtime-avatar-sdk-4567d148)
+
 The MCP server for [Realtime Avatar](https://realtimeavatar.ai/?utm_source=npm)
 (realtimeavatar.ai), the real-time AI avatar API. From Claude Code, Cursor or any MCP host, your
 agent can create an avatar from one image, declare its clip library and start a short test call
