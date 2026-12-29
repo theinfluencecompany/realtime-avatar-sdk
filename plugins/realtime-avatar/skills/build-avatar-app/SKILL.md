@@ -9,8 +9,7 @@ https://realtimeavatar.ai; its browser SDK and server API have different jobs.
 ## Inspect the account
 
 Use the `realtime-avatar` account MCP tools to list avatars and read credit balance.
-Use returned IDs; do not invent an avatar ID or infer the user's credits from the
-separate `realtime-avatar-preview` connection. A usable avatar has both a ready
+Use returned IDs; do not invent an avatar ID or guess the user's credits. A usable avatar has both a ready
 status and a ready idle video. If none is ready, explain its actual state.
 
 Account tools run locally through the published realtime-avatar-mcp package.
@@ -51,18 +50,3 @@ tool schemas; a listed tool does not grant access to a restricted platform lane.
 Creation is asynchronous and may consume credits. Inspect readiness before calling.
 Clip-library updates declare the entire desired library and need its current
 revision; preserve existing clips unless the user asked to remove them.
-
-## Hosted preview
-
-`realtime-avatar-preview` is optional and is not installed by this plugin. If the
-user has separately connected it, it is an operator-funded review with its own shared
-three-attempt budget, 45-second calls and a February 1, 2027 expiry. Preparation
-does not start a call. Its account and capacity are not the user's personal RTA
-account. Use it only when the user asks to try the hosted avatar.
-
-The MCP Apps widget controls live Start and End. In a host without UI support,
-offer the public review page at
-https://rta-chatgpt-practice-review.zjudn2013.workers.dev/ and explain that it opens
-a separate browser connection. Do not transfer a plan ID between connections or
-start an orphan call with no media surface. Do not claim actual Claude/Cursor media
-support from an MCP protocol or fixture test.

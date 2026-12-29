@@ -63,8 +63,8 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "realtime-avatar": "0.46.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   }
 }

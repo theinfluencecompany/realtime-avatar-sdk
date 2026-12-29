@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
@@ -26,12 +26,9 @@ test("both host manifests load only the same account runtime and leave preview o
     assert.equal(account.command, "node");
     assert.equal(account.args[0].replace(variable, plugin), join(plugin, "account.mjs"));
   }
-  assert.equal(read("optional/preview.mcp.json").mcpServers["realtime-avatar-preview"].url, config.previewUrl);
-  assert.equal(read("optional/preview.mcp.json").mcpServers["realtime-avatar-preview"].type, "http");
+  assert.equal(existsSync(join(plugin, "optional/preview.mcp.json")), false);
   assert.equal(config.mcpPackage, `realtime-avatar-mcp@${JSON.parse(readFileSync(join(root, "package.json"), "utf8")).devDependencies["realtime-avatar-mcp"]}`);
   assert(readFileSync(join(plugin, "skills/build-avatar-app/SKILL.md"), "utf8").startsWith("---\nname: build-avatar-app\n"));
-  const decoded = JSON.parse(Buffer.from(new URL(release.cursorPreviewInstall).searchParams.get("config"), "base64").toString());
-  assert.deepEqual(decoded, { url: config.previewUrl });
   const entries = execFileSync("unzip", ["-Z1", join(root, "dist", release.file)], { encoding: "utf8" });
   for (const needed of [".claude-plugin/plugin.json", ".cursor-plugin/plugin.json", "mcp.claude.json", "mcp.cursor.json", "skills/build-avatar-app/SKILL.md"]) assert(entries.includes("realtime-avatar/" + needed));
   assert(!/node_modules|\.env(?:\n|\.)|evidence\//.test(entries));
