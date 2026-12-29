@@ -66,15 +66,15 @@
             "maxLength": 80
           },
           "engine": {
-            "description": "Desired avatar engine capability (e.g. 'vidu_s3'). Resolves to ENGINE_PROFILES[engine].defaultPool when capacity_pool is not explicitly pinned.",
+            "description": "Desired avatar engine capability (e.g. 'generative'). Resolves to the matching engine's default pool when capacity_pool is not explicitly pinned.",
             "type": "string",
             "enum": [
               "lipsync_trt",
-              "vidu_s3"
+              "generative"
             ]
           },
           "video_quality": {
-            "description": "Product-facing video tier ('standard' → lipsync_trt, 'advanced' → vidu_s3). Consumed by the platform mint policy and stripped before forwarding.",
+            "description": "Product-facing video tier ('standard' → lipsync_trt, 'advanced' → generative). Consumed by the platform mint policy and stripped before forwarding.",
             "type": "string",
             "enum": [
               "standard",
@@ -87,6 +87,13 @@
             "enum": [
               "avatar",
               "voice"
+            ]
+          },
+          "transport": {
+            "description": "Every call runs over LiveKit, so 'livekit' means the same as leaving this out.",
+            "type": "string",
+            "enum": [
+              "livekit"
             ]
           },
           "create_room": {
@@ -151,6 +158,7 @@
                     ]
                   },
                   "model": {
+                    "description": "Which of the backend's models answers; omit it for the default. gemini: gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-3.6-flash. openai: x-ai/grok-4.3, meta/muse-ember-1.1. Any other is refused with `llm_model_not_allowed`, except on `external`, whose models are your own.",
                     "anyOf": [
                       {
                         "type": "string",
@@ -208,7 +216,7 @@
             ]
           },
           "portrait_url": {
-            "description": "Direct HTTPS portrait image URL for generative video engines (Vidu S3). Resolved server-side from the avatar's portrait asset (or anchor/source fallback) and omitted when unused.",
+            "description": "Direct HTTPS portrait image URL: what a generative engine draws from, and what a caller sees for as long as no engine can draw the avatar. Resolved server-side from the avatar's portrait asset (or anchor/source fallback) and omitted when there is none.",
             "anyOf": [
               {
                 "type": "string",
@@ -419,7 +427,7 @@
                         "const": "fish"
                       },
                       "model": {
-                        "default": "s2.1-pro",
+                        "default": "s3-pro",
                         "anyOf": [
                           {
                             "type": "string",
@@ -439,7 +447,7 @@
                               "s1-mini"
                             ],
                             "deprecated": true,
-                            "description": "Retired by Fish Audio. Accepted and served as s2.1-pro."
+                            "description": "Retired by Fish Audio. Accepted and served as s3-pro."
                           }
                         ]
                       },
@@ -774,7 +782,7 @@
                 "type": "boolean"
               },
               "yield_to_caller": {
-                "description": "When true, words the user says over the character that call for an answer stop her at once, and she answers them; a listening sound such as \"mm\" lets her carry on. Absent or false: she finishes what she is saying, then answers them.",
+                "description": "Rarely needed. Words the user says over the character that call for an answer stop her, and she answers them; a listening sound such as \"mm\" lets her carry on. When true, that holds on every worker. For a call in which nobody may cut her off, send turn_policy half_duplex.",
                 "type": "boolean"
               }
             },
@@ -893,6 +901,51 @@
           "connection_history": {
             "type": "boolean"
           },
+          "opening_instructions": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "turn_policy": {
+            "type": "string",
+            "enum": [
+              "full_duplex",
+              "half_duplex",
+              "push_to_talk",
+              "director_paced"
+            ],
+            "description": "When the caller's microphone is open: full_duplex always, half_duplex while the character is not speaking, push_to_talk while the app holds the turn gate, director_paced when the director opens it. Who speaks after a silence is `silence`."
+          },
+          "silence": {
+            "type": "string",
+            "enum": [
+              "character",
+              "app"
+            ],
+            "description": "Who speaks after a silence: character lets her speak up on her own when the caller goes quiet, app leaves every such line to the app."
+          },
+          "floor_hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600
+          },
+          "visual_prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "initial_context_slots": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          },
           "client_metadata": {
             "type": "object",
             "propertyNames": {
@@ -905,6 +958,20 @@
               "maxLength": 200
             },
             "maxProperties": 16
+          },
+          "client_capabilities": {
+            "type": "object",
+            "properties": {
+              "receiver_playout_delay": {
+                "description": "Whether the connecting receiver exposes JS-writable playout delay control (W3C RTCRtpReceiver.jitterBufferTarget or playoutDelayHint). Omit when unknown.",
+                "type": "string",
+                "enum": [
+                  "supported",
+                  "unsupported"
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "voice_webhook": {
             "type": "object",
@@ -948,7 +1015,7 @@
                 ]
               },
               "timeout_ms": {
-                "description": "In milliseconds, default 5000. Bounds the first audio byte of each attempt and every later gap between chunks; past it the reply fails with voice_webhook_timeout.",
+                "description": "In milliseconds, default 5000. Bounds the first audio byte of each attempt and every later gap between chunks; past it the reply fails with voice_webhook_timeout. A reply also fails after 11 seconds without a sound, however high this is.",
                 "type": "integer",
                 "minimum": 1000,
                 "maximum": 15000
@@ -977,6 +1044,18 @@
                 "pattern": "^rtav_[0-9a-f]{32}$",
                 "description": "The prepared scene's artifact id, as returned by POST /v1/scenes when status is ready."
               },
+              "source_url": {
+                "description": "Direct https source video URL prepared on demand with the scene-v0 profile when video_cache_id is omitted.",
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^https:\\/\\/"
+              },
+              "continuation_url": {
+                "description": "Optional https return clip URL concatenated forward after source_url under the scene-v0 profile.",
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^https:\\/\\/"
+              },
               "first_frames": {
                 "description": "Frames in the first clip. The loop closes seamlessly at the wrap only when a continuation follows it.",
                 "type": "integer",
@@ -994,7 +1073,7 @@
                 "type": "boolean"
               },
               "replaceable": {
-                "description": "Preview, opt-in. Lets the minting server switch this scene session to another ready scene it owns mid-call, without a new session. Requires extend_secret to sign replace_scene commands. Absent or false plays this scene for the whole call.",
+                "description": "Preview, opt-in. Lets the minting server switch this scene session to another ready scene it owns mid-call, without a new session. Requires extend_secret to sign replace_scene commands. A mint with an extend_secret holds credits for the longest call, 30 minutes, from the start, returns what the call did not use, and is refused with 402 when a metered workspace has fewer. Absent or false plays this scene for the whole call.",
                 "type": "boolean"
               },
               "speech_fit": {
@@ -1027,9 +1106,6 @@
                 ]
               }
             },
-            "required": [
-              "video_cache_id"
-            ],
             "additionalProperties": false
           }
         },
@@ -2316,6 +2392,20 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 160
+          },
+          "client_capabilities": {
+            "type": "object",
+            "properties": {
+              "receiver_playout_delay": {
+                "description": "Whether the connecting receiver exposes JS-writable playout delay control (W3C RTCRtpReceiver.jitterBufferTarget or playoutDelayHint). Omit when unknown.",
+                "type": "string",
+                "enum": [
+                  "supported",
+                  "unsupported"
+                ]
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -2566,6 +2656,52 @@
         ],
         "additionalProperties": {}
       },
+      "TranscriptLine": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ts": {
+            "type": "number",
+            "description": "When the line was over. The assistant segment of it, if any of it was heard, has the same ts."
+          },
+          "written": {
+            "type": "string",
+            "description": "All that was written for the line, whoever wrote it, with its brackets and whatever else is neither spoken nor in the segment. May be truncated."
+          },
+          "told": {
+            "description": "What the platform told the model for this line besides your own text. Empty when that was nothing. Absent when it is the same as for the line before. It has nothing that was found out about the caller: a tool that has run is named without its result, and what the model was told of their camera is left out.",
+            "type": "string"
+          },
+          "brackets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "words": {
+                  "type": "string",
+                  "description": "What the bracket says, without its time, or the name of an action."
+                },
+                "became": {
+                  "description": "What came of it in her picture: shown, sent_to_client (a character that your client draws), no_picture (a voice call), no_name_in_it (the picture shows only names), not_drawn (the advanced picture shows no bracket, her movements follow from what she says), or why it was not made, such as line_over, gave_way, cooldown (the same clip has just been played), replaced, refused or still_encoding. Absent when nobody knows. New values may be added.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "words"
+              ],
+              "additionalProperties": {}
+            },
+            "description": "The brackets of the line and the cues that a director sent with it, in their order. One that had no words to go with is left out."
+          }
+        },
+        "required": [
+          "ts",
+          "written",
+          "brackets"
+        ],
+        "additionalProperties": {},
+        "description": "How a line of hers came about, to find out why she said something, or did or did not do it. As private as the segments."
+      },
       "TranscriptToolCall": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -2758,6 +2894,55 @@
               "additionalProperties": {}
             }
           },
+          "lines": {
+            "description": "One entry for each of her lines that was heard, and for each in which she says nothing on purpose. Absent when there is none, and from older workers.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ts": {
+                  "type": "number",
+                  "description": "When the line was over. The assistant segment of it, if any of it was heard, has the same ts."
+                },
+                "written": {
+                  "type": "string",
+                  "description": "All that was written for the line, whoever wrote it, with its brackets and whatever else is neither spoken nor in the segment. May be truncated."
+                },
+                "told": {
+                  "description": "What the platform told the model for this line besides your own text. Empty when that was nothing. Absent when it is the same as for the line before. It has nothing that was found out about the caller: a tool that has run is named without its result, and what the model was told of their camera is left out.",
+                  "type": "string"
+                },
+                "brackets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "words": {
+                        "type": "string",
+                        "description": "What the bracket says, without its time, or the name of an action."
+                      },
+                      "became": {
+                        "description": "What came of it in her picture: shown, sent_to_client (a character that your client draws), no_picture (a voice call), no_name_in_it (the picture shows only names), not_drawn (the advanced picture shows no bracket, her movements follow from what she says), or why it was not made, such as line_over, gave_way, cooldown (the same clip has just been played), replaced, refused or still_encoding. Absent when nobody knows. New values may be added.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "words"
+                    ],
+                    "additionalProperties": {}
+                  },
+                  "description": "The brackets of the line and the cues that a director sent with it, in their order. One that had no words to go with is left out."
+                }
+              },
+              "required": [
+                "ts",
+                "written",
+                "brackets"
+              ],
+              "additionalProperties": {},
+              "description": "How a line of hers came about, to find out why she said something, or did or did not do it. As private as the segments."
+            }
+          },
           "tool_calls": {
             "description": "Optional tool call sidecar; absent when no tools ran.",
             "type": "array",
@@ -2833,7 +3018,7 @@
           "client_metadata"
         ],
         "additionalProperties": {},
-        "description": "Signed end-of-call transcript sent directly by the worker to transcript_webhook.url after capacity release. Optional provenance is additive; legacy payloads remain valid."
+        "description": "Signed end-of-call transcript sent directly by the worker to transcript_webhook.url when the call is over. Optional provenance is additive; legacy payloads remain valid."
       },
       "VoiceWebhookRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3657,7 +3842,7 @@
             "items": {
               "type": "string",
               "enum": [
-                "vidu",
+                "generative",
                 "lipsync",
                 "anima"
               ]
@@ -6368,7 +6553,7 @@
                     "const": "fish"
                   },
                   "model": {
-                    "default": "s2.1-pro",
+                    "default": "s3-pro",
                     "anyOf": [
                       {
                         "type": "string",
@@ -6388,7 +6573,7 @@
                           "s1-mini"
                         ],
                         "deprecated": true,
-                        "description": "Retired by Fish Audio. Accepted and served as s2.1-pro."
+                        "description": "Retired by Fish Audio. Accepted and served as s3-pro."
                       }
                     ]
                   },
@@ -8602,7 +8787,7 @@
       "post": {
         "operationId": "receiveSessionTranscript",
         "summary": "Receive the signed end-of-call transcript",
-        "description": "The worker POSTs directly to the application's mint-time transcript_webhook.url after releasing session capacity. No transcript is stored by the platform. A session with no committed segments and no tool calls sends nothing. Verify HMAC-SHA256 with transcript_webhook.secret over the timestamp, a literal dot, and the raw request body before parsing; reject stale timestamps. Delivery is best-effort and may repeat; consumers should tolerate duplicate session_id values. No delivery or retry guarantee is made. Input provenance is optional on user segments; missing legacy provenance must not be inferred as text.",
+        "description": "The worker POSTs directly to the application's mint-time transcript_webhook.url when the call is over. No transcript is stored by the platform. A call in which nobody said a word has no segments. Verify HMAC-SHA256 with transcript_webhook.secret over the timestamp, a literal dot, and the raw request body before parsing; reject stale timestamps. Answer with a 2xx within 10 seconds. A server that does not answer, or answers 404, 408, 425, 429 or 5xx, is asked again after 0.3, 5, 15 and 30 seconds and then every minute, for ten minutes. Any other answer is final. A message may arrive twice, with the same webhook-id. What is not taken in that time is lost, and so is what a worker still holds when it fails or, after one more try, is replaced. Input provenance is optional on user segments; missing legacy provenance must not be inferred as text.",
         "security": [],
         "parameters": [
           {
@@ -8624,6 +8809,35 @@
               "pattern": "^[0-9]+$"
             },
             "description": "Timestamp string used verbatim in the signed message. Verify freshness to bound replay."
+          },
+          {
+            "name": "webhook-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The same in every try, so that a repeat can be told. With webhook-timestamp and webhook-signature it is the signature of Standard Webhooks 1.0, for the libraries that check it."
+          },
+          {
+            "name": "webhook-timestamp",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "description": "Unix seconds, equal to x-rta-timestamp."
+          },
+          {
+            "name": "webhook-signature",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^v1,[A-Za-z0-9+/]{43}=$"
+            },
+            "description": "v1, followed by the base64 HMAC-SHA256 of <webhook-id>.<webhook-timestamp>.<raw body>. The key is transcript_webhook.secret as it is, or the decoded bytes of one that is whsec_ and base64."
           }
         ],
         "requestBody": {
@@ -8641,7 +8855,7 @@
             "description": "Receipt acknowledged by the application."
           },
           "default": {
-            "description": "Application response; delivery and retries are best-effort."
+            "description": "Not taken. 404, 408, 425, 429 and 5xx are asked again for ten minutes; anything else is final."
           }
         }
       }
@@ -8969,6 +9183,13 @@
         "message": "This avatar only hosts a live stream and cannot take calls. Choose another avatar.",
         "retryable": false
       },
+      "llm_model_not_allowed": {
+        "statuses": [
+          422
+        ],
+        "message": "That language model is not available for sessions. Choose a listed model, or leave it out for the default.",
+        "retryable": false
+      },
       "recording_unsupported": {
         "statuses": [
           501
@@ -9018,7 +9239,8 @@
     "description": "For each Fish voice `delivery`, the `model` values that can carry it. A voice that names a delivery must name one of its models, and must not also name a `whisper` model.",
     "models": {
       "whisper": [
-        "drama-3"
+        "drama-3",
+        "s3-pro"
       ]
     }
   },
@@ -9268,7 +9490,7 @@
     "/v1/realtime/livekit/prejoin": {
       "post": {
         "operationId": "createLiveKitPrejoin",
-        "description": "Joins one of your end users to a room before their call exists, so the call skips LiveKit's join when they start it. Connect with the subscribe-only token, then start the call with prejoin: { id: prejoin_id, user } in the session request (video sessions only); its grant names the same room_name when it took the pre-join over, and the participant is granted its publish permissions there. Free: no agent, GPU or credits are used until a session claims it. One live pre-join per user: a new one closes the previous one, and an unclaimed pre-join's room is deleted after 60 seconds, which disconnects the client.\n\nRequires an API key with the `realtime:write` scope.",
+        "description": "Lets one of your end users join the room of their next call without waiting for the session grant. Ask for it when a call is likely, for example when a chat opens. When they start the call, connect with the subscribe-only token and, at the same time, send the session request with prejoin: { id: prejoin_id, user }. Its grant names the same room_name when it took the pre-join over: keep the connection, and the participant is granted its publish permissions there. If the grant names another room, or the request is refused, disconnect. Free: nothing exists until the client joins, and no agent, GPU or credits are used until a session claims it. One pre-join per user: a new one closes the previous one. It can be joined for 10 minutes, and an unclaimed room is deleted then, which disconnects the client.\n\nRequires an API key with the `realtime:write` scope.",
         "requestBody": {
           "required": true,
           "content": {
@@ -11587,6 +11809,7 @@
       }
     }
   },
+  "x-session-request-max-bytes": 65536,
   "x-correlated-audio-contract": {
     "topic": "rta.audio.v1",
     "receiptMethod": "rta.audio.receipt.v1",
@@ -11611,7 +11834,7 @@
   },
   "x-clip-contract": {
     "source": "/character-motion.ts",
-    "sha256": "d73d23691e9ad06215b23df390b7fd9985bab052bf43641f3324e4cc66662d20"
+    "sha256": "2684e55808e79f02badc7c516179aa9e720aff44ff5d7452f59005ac7cfd79cb"
   },
   "x-connection-history-contract": {
     "source": "/connection-history.contract.ts",

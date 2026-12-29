@@ -79,7 +79,7 @@ export interface paths {
         put?: never;
         /**
          * Pre-join a room before the call
-         * @description Joins one of your end users to a room before their call exists, so the call skips LiveKit's join when they start it. Connect with the subscribe-only token, then start the call with prejoin: { id: prejoin_id, user } in the session request (video sessions only); its grant names the same room_name when it took the pre-join over, and the participant is granted its publish permissions there. Free: no agent, GPU or credits are used until a session claims it. One live pre-join per user: a new one closes the previous one, and an unclaimed pre-join's room is deleted after 60 seconds, which disconnects the client.
+         * @description Lets one of your end users join the room of their next call without waiting for the session grant. Ask for it when a call is likely, for example when a chat opens. When they start the call, connect with the subscribe-only token and, at the same time, send the session request with prejoin: { id: prejoin_id, user }. Its grant names the same room_name when it took the pre-join over: keep the connection, and the participant is granted its publish permissions there. If the grant names another room, or the request is refused, disconnect. Free: nothing exists until the client joins, and no agent, GPU or credits are used until a session claims it. One pre-join per user: a new one closes the previous one. It can be joined for 10 minutes, and an unclaimed room is deleted then, which disconnects the client.
          *
          *     Requires an API key with the `realtime:write` scope.
          */
@@ -585,7 +585,7 @@ export interface webhooks {
         put?: never;
         /**
          * Receive the signed end-of-call transcript
-         * @description The worker POSTs directly to the application's mint-time transcript_webhook.url after releasing session capacity. No transcript is stored by the platform. A session with no committed segments and no tool calls sends nothing. Verify HMAC-SHA256 with transcript_webhook.secret over the timestamp, a literal dot, and the raw request body before parsing; reject stale timestamps. Delivery is best-effort and may repeat; consumers should tolerate duplicate session_id values. No delivery or retry guarantee is made. Input provenance is optional on user segments; missing legacy provenance must not be inferred as text.
+         * @description The worker POSTs directly to the application's mint-time transcript_webhook.url when the call is over. No transcript is stored by the platform. A call in which nobody said a word has no segments. Verify HMAC-SHA256 with transcript_webhook.secret over the timestamp, a literal dot, and the raw request body before parsing; reject stale timestamps. Answer with a 2xx within 10 seconds. A server that does not answer, or answers 404, 408, 425, 429 or 5xx, is asked again after 0.3, 5, 15 and 30 seconds and then every minute, for ten minutes. Any other answer is final. A message may arrive twice, with the same webhook-id. What is not taken in that time is lost, and so is what a worker still holds when it fails or, after one more try, is replaced. Input provenance is optional on user segments; missing legacy provenance must not be inferred as text.
          */
         post: operations["receiveSessionTranscript"];
         delete?: never;
@@ -624,12 +624,12 @@ export interface components {
             /** @default primary */
             capacity_pool: string;
             /**
-             * @description Desired avatar engine capability (e.g. 'vidu_s3'). Resolves to ENGINE_PROFILES[engine].defaultPool when capacity_pool is not explicitly pinned.
+             * @description Desired avatar engine capability (e.g. 'generative'). Resolves to the matching engine's default pool when capacity_pool is not explicitly pinned.
              * @enum {string}
              */
-            engine?: "lipsync_trt" | "vidu_s3";
+            engine?: "lipsync_trt" | "generative";
             /**
-             * @description Product-facing video tier ('standard' → lipsync_trt, 'advanced' → vidu_s3). Consumed by the platform mint policy and stripped before forwarding.
+             * @description Product-facing video tier ('standard' → lipsync_trt, 'advanced' → generative). Consumed by the platform mint policy and stripped before forwarding.
              * @enum {string}
              */
             video_quality?: "standard" | "advanced";
@@ -638,6 +638,11 @@ export interface components {
              * @enum {string}
              */
             mode: "avatar" | "voice";
+            /**
+             * @description Every call runs over LiveKit, so 'livekit' means the same as leaving this out.
+             * @enum {string}
+             */
+            transport?: "livekit";
             /** @default true */
             create_room: boolean;
             /** @default true */
@@ -656,6 +661,7 @@ export interface components {
                  * @enum {string}
                  */
                 backend?: "local" | "gemini" | "openai" | "external";
+                /** @description Which of the backend's models answers; omit it for the default. gemini: gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-3.6-flash. openai: x-ai/grok-4.3, meta/muse-ember-1.1. Any other is refused with `llm_model_not_allowed`, except on `external`, whose models are your own. */
                 model?: string | null;
             } | null;
             max_session_seconds?: number;
@@ -671,7 +677,7 @@ export interface components {
              * @enum {string}
              */
             source_kind: "source_video";
-            /** @description Direct HTTPS portrait image URL for generative video engines (Vidu S3). Resolved server-side from the avatar's portrait asset (or anchor/source fallback) and omitted when unused. */
+            /** @description Direct HTTPS portrait image URL: what a generative engine draws from, and what a caller sees for as long as no engine can draw the avatar. Resolved server-side from the avatar's portrait asset (or anchor/source fallback) and omitted when there is none. */
             portrait_url?: string | null;
             /** @description Normally omitted: the avatar's platform-generated idle loop is resolved server-side. Overriding it with a custom video URL is a legacy channel for existing integrations — custom video is not part of the public contract. */
             source_video_url?: string | null;
@@ -711,7 +717,7 @@ export interface components {
             } | {
                 /** @constant */
                 provider: "fish";
-                /** @default s2.1-pro */
+                /** @default s3-pro */
                 model: ("s1" | "s2-pro" | "s2.1-pro" | "drama-3" | "s3-pro") | ("speech-1.6" | "speech-1.5" | "s1-mini");
                 voice_id: string;
                 speed?: number | null;
@@ -777,7 +783,7 @@ export interface components {
             };
             behavior?: {
                 gestures_enabled?: boolean;
-                /** @description When true, words the user says over the character that call for an answer stop her at once, and she answers them; a listening sound such as "mm" lets her carry on. Absent or false: she finishes what she is saying, then answers them. */
+                /** @description Rarely needed. Words the user says over the character that call for an answer stop her, and she answers them; a listening sound such as "mm" lets her carry on. When true, that holds on every worker. For a call in which nobody may cut her off, send turn_policy half_duplex. */
                 yield_to_caller?: boolean;
             };
             expression_profile?: string;
@@ -815,8 +821,31 @@ export interface components {
              */
             recording?: "off" | "audio" | "video" | "audio_video" | "participants" | "tracks";
             connection_history?: boolean;
+            opening_instructions?: string;
+            /**
+             * @description When the caller's microphone is open: full_duplex always, half_duplex while the character is not speaking, push_to_talk while the app holds the turn gate, director_paced when the director opens it. Who speaks after a silence is `silence`.
+             * @enum {string}
+             */
+            turn_policy?: "full_duplex" | "half_duplex" | "push_to_talk" | "director_paced";
+            /**
+             * @description Who speaks after a silence: character lets her speak up on her own when the caller goes quiet, app leaves every such line to the app.
+             * @enum {string}
+             */
+            silence?: "character" | "app";
+            floor_hint?: string;
+            visual_prompt?: string;
+            initial_context_slots?: {
+                [key: string]: string;
+            };
             client_metadata?: {
                 [key: string]: string;
+            };
+            client_capabilities?: {
+                /**
+                 * @description Whether the connecting receiver exposes JS-writable playout delay control (W3C RTCRtpReceiver.jitterBufferTarget or playoutDelayHint). Omit when unknown.
+                 * @enum {string}
+                 */
+                receiver_playout_delay?: "supported" | "unsupported";
             };
             /** @description Speak this call with your own voice: the worker POSTs each sentence to url and plays the audio you return. Replaces voice and voice_id. */
             voice_webhook?: {
@@ -836,7 +865,7 @@ export interface components {
                  * @enum {number}
                  */
                 sample_rate?: 8000 | 16000 | 22050 | 24000 | 44100 | 48000;
-                /** @description In milliseconds, default 5000. Bounds the first audio byte of each attempt and every later gap between chunks; past it the reply fails with voice_webhook_timeout. */
+                /** @description In milliseconds, default 5000. Bounds the first audio byte of each attempt and every later gap between chunks; past it the reply fails with voice_webhook_timeout. A reply also fails after 11 seconds without a sound, however high this is. */
                 timeout_ms?: number;
             };
             /** @description DEPRECATED, no-op. Accepted and ignored. The faster hesitation ceiling this requested is now the default for every session, so sending it changes nothing. Safe to stop sending; the field is retained only so existing callers do not break. */
@@ -845,14 +874,18 @@ export interface components {
             /** @description Preview, enabled per workspace. A prepared scene from POST /v1/scenes, played forward over its full length in place of the avatar's source video; the avatar keeps the voice and persona. Cannot be combined with mode voice, render_backend generative, source_video_url, video_cache_id or a non-empty clip_library (unless scene.clips is library, whose clips are scenes this workspace prepared). */
             scene?: {
                 /** @description The prepared scene's artifact id, as returned by POST /v1/scenes when status is ready. */
-                video_cache_id: string;
+                video_cache_id?: string;
+                /** @description Direct https source video URL prepared on demand with the scene-v0 profile when video_cache_id is omitted. */
+                source_url?: string;
+                /** @description Optional https return clip URL concatenated forward after source_url under the scene-v0 profile. */
+                continuation_url?: string;
                 /** @description Frames in the first clip. The loop closes seamlessly at the wrap only when a continuation follows it. */
                 first_frames?: number;
                 /** @description Frames in the whole artifact (first plus continuation). */
                 total_frames?: number;
                 /** @description Preview. Set when this scene is a first clip alone: the joined scene (the same first clip plus its continuation) that this workspace prepares after the mint may then be attached to the live call. Linking needs the first clip's md5 and bytes declared on both prepares. Absent or false plays this scene for the whole call. */
                 attach_continuation?: boolean;
-                /** @description Preview, opt-in. Lets the minting server switch this scene session to another ready scene it owns mid-call, without a new session. Requires extend_secret to sign replace_scene commands. Absent or false plays this scene for the whole call. */
+                /** @description Preview, opt-in. Lets the minting server switch this scene session to another ready scene it owns mid-call, without a new session. Requires extend_secret to sign replace_scene commands. A mint with an extend_secret holds credits for the longest call, 30 minutes, from the start, returns what the call did not use, and is refused with 402 when a metered workspace has fewer. Absent or false plays this scene for the whole call. */
                 replaceable?: boolean;
                 /**
                  * @description Preview, opt-in. How the speaking render is fitted onto the filmed scene: frame keeps the lips on each filmed frame's face (its own position and mouth). Absent renders as before.
@@ -1174,6 +1207,13 @@ export interface components {
             room_name?: string;
             /** @description The session request that claims this pre-join must send the same participant_identity, or omit both. */
             participant_identity?: string;
+            client_capabilities?: {
+                /**
+                 * @description Whether the connecting receiver exposes JS-writable playout delay control (W3C RTCRtpReceiver.jitterBufferTarget or playoutDelayHint). Omit when unknown.
+                 * @enum {string}
+                 */
+                receiver_playout_delay?: "supported" | "unsupported";
+            };
         };
         LiveKitPrejoinGrant: {
             prejoin_id: string;
@@ -1264,6 +1304,26 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** @description How a line of hers came about, to find out why she said something, or did or did not do it. As private as the segments. */
+        TranscriptLine: {
+            /** @description When the line was over. The assistant segment of it, if any of it was heard, has the same ts. */
+            ts: number;
+            /** @description All that was written for the line, whoever wrote it, with its brackets and whatever else is neither spoken nor in the segment. May be truncated. */
+            written: string;
+            /** @description What the platform told the model for this line besides your own text. Empty when that was nothing. Absent when it is the same as for the line before. It has nothing that was found out about the caller: a tool that has run is named without its result, and what the model was told of their camera is left out. */
+            told?: string;
+            /** @description The brackets of the line and the cues that a director sent with it, in their order. One that had no words to go with is left out. */
+            brackets: ({
+                /** @description What the bracket says, without its time, or the name of an action. */
+                words: string;
+                /** @description What came of it in her picture: shown, sent_to_client (a character that your client draws), no_picture (a voice call), no_name_in_it (the picture shows only names), not_drawn (the advanced picture shows no bracket, her movements follow from what she says), or why it was not made, such as line_over, gave_way, cooldown (the same clip has just been played), replaced, refused or still_encoding. Absent when nobody knows. New values may be added. */
+                became?: string;
+            } & {
+                [key: string]: unknown;
+            })[];
+        } & {
+            [key: string]: unknown;
+        };
         /** @description Tool call history; arguments and result/error text may be truncated. */
         TranscriptToolCall: {
             name: string;
@@ -1279,7 +1339,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** @description Signed end-of-call transcript sent directly by the worker to transcript_webhook.url after capacity release. Optional provenance is additive; legacy payloads remain valid. */
+        /** @description Signed end-of-call transcript sent directly by the worker to transcript_webhook.url when the call is over. Optional provenance is additive; legacy payloads remain valid. */
         TranscriptPayload: {
             /** @constant */
             type: "session.transcript";
@@ -1334,6 +1394,26 @@ export interface components {
                 } & {
                     [key: string]: unknown;
                 };
+            } & {
+                [key: string]: unknown;
+            })[];
+            /** @description One entry for each of her lines that was heard, and for each in which she says nothing on purpose. Absent when there is none, and from older workers. */
+            lines?: ({
+                /** @description When the line was over. The assistant segment of it, if any of it was heard, has the same ts. */
+                ts: number;
+                /** @description All that was written for the line, whoever wrote it, with its brackets and whatever else is neither spoken nor in the segment. May be truncated. */
+                written: string;
+                /** @description What the platform told the model for this line besides your own text. Empty when that was nothing. Absent when it is the same as for the line before. It has nothing that was found out about the caller: a tool that has run is named without its result, and what the model was told of their camera is left out. */
+                told?: string;
+                /** @description The brackets of the line and the cues that a director sent with it, in their order. One that had no words to go with is left out. */
+                brackets: ({
+                    /** @description What the bracket says, without its time, or the name of an action. */
+                    words: string;
+                    /** @description What came of it in her picture: shown, sent_to_client (a character that your client draws), no_picture (a voice call), no_name_in_it (the picture shows only names), not_drawn (the advanced picture shows no bracket, her movements follow from what she says), or why it was not made, such as line_over, gave_way, cooldown (the same clip has just been played), replaced, refused or still_encoding. Absent when nobody knows. New values may be added. */
+                    became?: string;
+                } & {
+                    [key: string]: unknown;
+                })[];
             } & {
                 [key: string]: unknown;
             })[];
@@ -1562,7 +1642,7 @@ export interface components {
              * @enum {string}
              */
             renderer: "video" | "anima";
-            prepare?: ("vidu" | "lipsync" | "anima")[];
+            prepare?: ("generative" | "lipsync" | "anima")[];
             anima?: {
                 /** Format: uri */
                 playerUrl: string;
@@ -2198,7 +2278,7 @@ export interface components {
             } | {
                 /** @constant */
                 provider: "fish";
-                /** @default s2.1-pro */
+                /** @default s3-pro */
                 model: ("s1" | "s2-pro" | "s2.1-pro" | "drama-3" | "s3-pro") | ("speech-1.6" | "speech-1.5" | "s1-mini");
                 voice_id: string;
                 speed?: number | null;
@@ -4530,6 +4610,12 @@ export interface operations {
                 "x-rta-signature": string;
                 /** @description Timestamp string used verbatim in the signed message. Verify freshness to bound replay. */
                 "x-rta-timestamp": string;
+                /** @description The same in every try, so that a repeat can be told. With webhook-timestamp and webhook-signature it is the signature of Standard Webhooks 1.0, for the libraries that check it. */
+                "webhook-id"?: string;
+                /** @description Unix seconds, equal to x-rta-timestamp. */
+                "webhook-timestamp"?: string;
+                /** @description v1, followed by the base64 HMAC-SHA256 of <webhook-id>.<webhook-timestamp>.<raw body>. The key is transcript_webhook.secret as it is, or the decoded bytes of one that is whsec_ and base64. */
+                "webhook-signature"?: string;
             };
             path?: never;
             cookie?: never;
@@ -4547,7 +4633,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Application response; delivery and retries are best-effort. */
+            /** @description Not taken. 404, 408, 425, 429 and 5xx are asked again for ten minutes; anything else is final. */
             default: {
                 headers: {
                     [name: string]: unknown;

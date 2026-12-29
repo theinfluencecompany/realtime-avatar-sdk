@@ -155,13 +155,13 @@ export function selectIdleClip(
   const alternatives = available.filter(([clip]) => clip !== options.current);
   const candidates = alternatives.length > 0 ? alternatives : available;
   if (candidates.length === 0) return null;
-  if (candidates.length === 1) return candidates[0][0];
+  if (candidates.length === 1) return candidates[0]?.[0] ?? null;
   let draw = (options.random ?? Math.random)() * candidates.reduce((sum, [, weight]) => sum + weight, 0);
   for (const [clip, weight] of candidates) {
     draw -= weight;
     if (draw < 0) return clip;
   }
-  return candidates[candidates.length - 1][0];
+  return candidates.at(-1)?.[0] ?? null;
 }
 
 /** A listening reaction or an action's variant: uniform, never excluded for repeating. */
@@ -172,7 +172,7 @@ export function selectTriggeredClip(
   const random = options.random ?? Math.random;
   const candidates = clips.filter(options.available);
   if (candidates.length === 0) return null;
-  return candidates[Math.min(candidates.length - 1, Math.floor(random() * candidates.length))];
+  return candidates[Math.min(candidates.length - 1, Math.floor(random() * candidates.length))] ?? null;
 }
 
 export const companionSessionRequestSchema = z.strictObject({
