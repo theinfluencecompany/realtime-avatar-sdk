@@ -65,6 +65,6 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
     "realtime-avatar": "0.46.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   }
 }
