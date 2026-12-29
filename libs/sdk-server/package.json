@@ -136,7 +136,7 @@
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "react-native": "0.81.5",
-    "zod": "4.4.3"
+    "zod": "4.6.7"
   },
   "peerDependencies": {
     "@livekit/components-react": "^2.9.0",
@@ -146,7 +146,7 @@
     "react-dom": ">=18",
     "react-native": ">=0.78",
     "livekit-client": "^2.22.3",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "peerDependenciesMeta": {
     "@livekit/components-react": {

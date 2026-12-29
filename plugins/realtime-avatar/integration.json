@@ -9,7 +9,5 @@
   "privacy": "https://realtimeavatar.ai/privacy",
   "terms": "https://realtimeavatar.ai/terms",
   "repository": "https://github.com/theinfluencecompany/realtime-avatar-sdk",
-  "mcpPackage": "realtime-avatar-mcp@0.27.0",
-  "previewUrl": "https://rta-chatgpt-practice-review.zjudn2013.workers.dev/mcp",
-  "previewExpiresAt": "2027-02-01T00:00:00Z"
+  "mcpPackage": "realtime-avatar-mcp@0.27.0"
 }

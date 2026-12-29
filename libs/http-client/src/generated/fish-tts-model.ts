@@ -19,11 +19,11 @@ const schema5 = z.union([schema3, schema4]);
 
 export const fishTtsModelSchema = schema2 satisfies z.ZodType<FishVoice["model"]>;
 export type FishTtsModel = z.infer<typeof fishTtsModelSchema>;
-export const DEFAULT_FISH_TTS_MODEL = "s2.1-pro" as const satisfies FishTtsModel;
+export const DEFAULT_FISH_TTS_MODEL = "s3-pro" as const satisfies FishTtsModel;
 export const fishDeliverySchema = schema5 satisfies z.ZodType<FishVoice["delivery"]>;
 export type FishDelivery = NonNullable<z.infer<typeof fishDeliverySchema>>;
 /** The models each delivery can be heard on, from the platform's `x-fish-delivery-models`. */
-export const FISH_DELIVERY_MODELS = {"whisper":["drama-3"]} as const satisfies Record<FishDelivery, readonly FishTtsModel[]>;
+export const FISH_DELIVERY_MODELS = {"whisper":["drama-3","s3-pro"]} as const satisfies Record<FishDelivery, readonly FishTtsModel[]>;
 type AssertTrue<Value extends true> = Value;
 type _FishTtsModelCoversWire = AssertTrue<[FishVoice["model"]] extends [FishTtsModel] ? true : false>;
 type _EveryDeliveryNamesItsModels = AssertTrue<[FishDelivery] extends [keyof typeof FISH_DELIVERY_MODELS] ? true : false>;
